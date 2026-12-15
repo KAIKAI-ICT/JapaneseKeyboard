@@ -15,6 +15,9 @@ import com.kazumaproject.markdownhelperkeyboard.custom_extensions.mode.InputMode
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.numpad.NumberPadCoordinator
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.numpad.NumberPadFlickDirection
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.numpad.NumberPadKeySpec
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.qwerty.QwertyAbcOffRomajiBehavior
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.qwerty.QwertyLayoutSpec
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.qwerty.QwertySubMode
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.symbol.RecentSymbolEntry
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.symbol.RecentSymbolHistoryManager
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.symbol.SymbolCatalog
@@ -72,6 +75,7 @@ data class KeyboardUiState(
     val recentSymbols: List<RecentSymbolEntry> = emptyList(),
     val isNumberPadActive: Boolean = false,
     val numberPadFullWidthDigits: Boolean = false,
+    val qwertySubMode: QwertySubMode = QwertySubMode.LETTERS,
     val clipboardItems: List<ClipboardHistoryItem> = emptyList(),
     val activeCustomKeyboard: CustomKeyboardEntity? = null,
     val customKeys: List<CustomKeySpec> = emptyList(),
@@ -129,8 +133,17 @@ class KeyboardController(
         val modeChanged = currentSettings.defaultMode != safeDefault && _state.value.fullComposingDisplay.isEmpty()
         currentSettings = settings.copy(defaultMode = safeDefault, enabledModes = sanitizedEnabled)
 
+        val allowTemporaryRomaji =
+            !modeChanged &&
+                _state.value.mode == KeyboardInputMode.QWERTY_ROMAJI &&
+                settings.qwertyAbcOffRomajiBehavior == QwertyAbcOffRomajiBehavior.ALLOW_ROMAJI &&
+                KeyboardInputMode.QWERTY_ENGLISH in sanitizedEnabled
         val candidateMode = if (modeChanged) safeDefault else _state.value.mode
-        val resolvedMode = InputModeManager.resolveValidMode(candidateMode, sanitizedEnabled, safeDefault)
+        val resolvedMode = if (allowTemporaryRomaji) {
+            KeyboardInputMode.QWERTY_ROMAJI
+        } else {
+            InputModeManager.resolveValidMode(candidateMode, sanitizedEnabled, safeDefault)
+        }
         if (_state.value.mode != resolvedMode && _state.value.fullComposingDisplay.isNotEmpty()) {
             commitComposingRaw()
         }
@@ -165,10 +178,18 @@ class KeyboardController(
     }
 
     fun setMode(mode: KeyboardInputMode) {
+        switchToModeInternal(mode, allowDisabledTarget = false)
+    }
+
+    private fun switchToModeInternal(mode: KeyboardInputMode, allowDisabledTarget: Boolean) {
         val enabled = InputModeManager.sanitizeEnabledModes(currentSettings.enabledModes)
-        val targetMode = InputModeManager.resolveDirectSwitch(_state.value.mode, mode, enabled)
-        if (mode !in enabled && _state.value.mode in enabled) {
-            return
+        val targetMode = if (allowDisabledTarget) {
+            mode
+        } else {
+            if (mode !in enabled && _state.value.mode in enabled) {
+                return
+            }
+            InputModeManager.resolveDirectSwitch(_state.value.mode, mode, enabled)
         }
         commitComposingRaw()
         numberPadCoordinator.syncBaseMode(targetMode)
@@ -177,7 +198,8 @@ class KeyboardController(
             it.copy(
                 mode = targetMode,
                 isNumberPadActive = false,
-                isSymbolDrawerOpen = false
+                isSymbolDrawerOpen = false,
+                qwertySubMode = QwertySubMode.LETTERS
             )
         }
     }
@@ -287,6 +309,44 @@ class KeyboardController(
         updateComposing(newReading, step.pendingRomaji)
     }
 
+    fun toggleQwertySymbolMode() {
+        _state.update { cur ->
+            cur.copy(qwertySubMode = QwertyLayoutSpec.toggleSymbolSubMode(cur.qwertySubMode))
+        }
+    }
+
+    fun toggleQwertySymbolPage() {
+        _state.update { cur ->
+            cur.copy(qwertySubMode = QwertyLayoutSpec.toggleSymbolPage(cur.qwertySubMode))
+        }
+    }
+
+    fun toggleQwertyRomajiEnglish() {
+        val enabled = InputModeManager.sanitizeEnabledModes(currentSettings.enabledModes)
+        val targetMode = QwertyLayoutSpec.toggleRomajiEnglishTarget(
+            currentMode = _state.value.mode,
+            enabledModes = enabled,
+            abcOffRomajiBehavior = currentSettings.qwertyAbcOffRomajiBehavior
+        ) ?: return
+        val allowDisabledRomaji =
+            targetMode == KeyboardInputMode.QWERTY_ROMAJI &&
+                _state.value.mode == KeyboardInputMode.QWERTY_ENGLISH &&
+                currentSettings.qwertyAbcOffRomajiBehavior == QwertyAbcOffRomajiBehavior.ALLOW_ROMAJI
+        switchToModeInternal(targetMode, allowDisabledTarget = allowDisabledRomaji)
+    }
+
+    fun onQwertyDigitChar(digit: Char) {
+        if (_state.value.qwertySubMode == QwertySubMode.LETTERS) {
+            onRomajiChar(digit)
+        } else {
+            commitDirectText(digit.toString())
+        }
+    }
+
+    fun onQwertySymbolChar(symbol: String) {
+        commitDirectText(symbol)
+    }
+
     fun toggleShift() {
         _state.update { cur ->
             when {
@@ -362,6 +422,28 @@ class KeyboardController(
         }
     }
 
+    fun onQwertySpace() {
+        backspaceCoordinator.clearUndoHistory()
+        val cur = _state.value
+        if (cur.fullComposingDisplay.isNotEmpty()) {
+            val selected = cur.candidates.getOrNull(cur.selectedCandidateIndex)
+            if (selected != null && cur.selectedCandidateIndex > 0) {
+                onCandidateSelected(selected)
+            } else {
+                commitComposingRaw()
+            }
+        }
+        target?.commitText(" ")
+        _state.update { it.copy(lastCommittedText = " ") }
+    }
+
+    fun onQwertyConvert() {
+        backspaceCoordinator.clearUndoHistory()
+        if (_state.value.fullComposingDisplay.isNotEmpty()) {
+            onSpaceOrConvert()
+        }
+    }
+
     fun onEnter() {
         backspaceCoordinator.clearUndoHistory()
         val cur = _state.value
@@ -378,6 +460,7 @@ class KeyboardController(
     }
 
     fun onCandidateSelected(candidate: Candidate) {
+        convertJob?.cancel()
         backspaceCoordinator.clearUndoHistory()
         val reading = _state.value.composingReading
         val commit = candidate.commitText
@@ -468,6 +551,7 @@ class KeyboardController(
     }
 
     private fun commitComposingRaw() {
+        convertJob?.cancel()
         val cur = _state.value
         val text = if (cur.pendingRomaji == "n") cur.composingReading + "ん" else cur.fullComposingDisplay
         if (text.isNotEmpty()) {

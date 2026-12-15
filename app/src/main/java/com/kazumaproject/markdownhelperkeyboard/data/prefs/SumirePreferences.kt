@@ -6,12 +6,17 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.mode.InputModeManager
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.qwerty.QwertyAbcOffRomajiBehavior
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.symbol.RecentSymbolEntry
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.symbol.RecentSymbolHistoryManager
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.theme.CustomThemeColorSlot
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.theme.CustomThemePaletteBuilder
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.theme.CustomThemeProfile
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.touch.TouchOffsetResolver
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -23,7 +28,8 @@ enum class SumireThemePreset(val displayName: String, val japaneseName: String) 
     MIDNIGHT_OBSIDIAN("Midnight Obsidian", "黒曜"),
     CLASSIC_LIGHT("Classic Paper", "白紙"),
     SAKURA_BLOSSOM("Sakura Pastel", "桜"),
-    HIGH_CONTRAST("High Contrast", "高コントラスト")
+    HIGH_CONTRAST("High Contrast", "高コントラスト"),
+    CUSTOM("User Profile (3 Colors)", "カスタム")
 }
 
 enum class KeyboardInputMode(val label: String, val shortLabel: String) {
@@ -46,12 +52,15 @@ enum class TenKeyLeftKeyAction(val label: String) {
 
 data class SumireSettings(
     val themePreset: SumireThemePreset = SumireThemePreset.SUMIRE_VIOLET,
+    val customThemeProfile: CustomThemeProfile = CustomThemeProfile.DEFAULT,
     val defaultMode: KeyboardInputMode = KeyboardInputMode.TENKEY_FLICK,
     val enabledModes: Set<KeyboardInputMode> = InputModeManager.DEFAULT_ENABLED_MODES,
     val tenKeyInputStyle: TenKeyInputStyle = TenKeyInputStyle.STANDARD_FIVE_WAY,
     val tenKeyLeftKeyAction: TenKeyLeftKeyAction = TenKeyLeftKeyAction.NUMBER_PAD,
     val showToolbarModeChip: Boolean = true,
     val numberPadFullWidthDigits: Boolean = false,
+    val showQwertyNumberRow: Boolean = true,
+    val qwertyAbcOffRomajiBehavior: QwertyAbcOffRomajiBehavior = QwertyAbcOffRomajiBehavior.HIDE,
     val keyHeightDp: Float = 52f,
     val flickSensitivityDp: Float = 30f,
     val touchOffsetXDp: Float = 0f,
@@ -75,12 +84,17 @@ data class SumireSettings(
 class SumirePreferences(private val context: Context) {
     private object Keys {
         val THEME_PRESET = stringPreferencesKey("theme_preset")
+        val CUSTOM_THEME_BG_COLOR = intPreferencesKey("custom_theme_bg_color_preference")
+        val CUSTOM_THEME_KEY_COLOR = intPreferencesKey("custom_theme_key_color_preference")
+        val CUSTOM_THEME_ACCENT_COLOR = intPreferencesKey("custom_theme_accent_color_preference")
         val DEFAULT_MODE = stringPreferencesKey("default_mode")
         val ENABLED_MODES = stringSetPreferencesKey("enabled_modes_preference")
         val TENKEY_INPUT_STYLE = stringPreferencesKey("tenkey_input_style_preference")
         val TENKEY_LEFT_KEY_ACTION = stringPreferencesKey("tenkey_left_key_action_preference")
         val SHOW_TOOLBAR_MODE_CHIP = booleanPreferencesKey("show_toolbar_mode_chip_preference")
         val NUMBER_PAD_FULL_WIDTH_DIGITS = booleanPreferencesKey("number_pad_full_width_digits_preference")
+        val SHOW_QWERTY_NUMBER_ROW = booleanPreferencesKey("show_qwerty_number_row_preference")
+        val QWERTY_ABC_OFF_ROMAJI_BEHAVIOR = stringPreferencesKey("qwerty_abc_off_romaji_behavior_preference")
         val KEY_HEIGHT_DP = floatPreferencesKey("key_height_dp")
         val FLICK_SENSITIVITY_DP = floatPreferencesKey("flick_sensitivity_dp")
         val TOUCH_OFFSET_X_DP = floatPreferencesKey("touch_offset_x_dp_preference")
@@ -107,10 +121,16 @@ class SumirePreferences(private val context: Context) {
             KeyboardInputMode.entries.firstOrNull { it.name == name }
         } ?: KeyboardInputMode.TENKEY_FLICK
         val safeDefault = InputModeManager.resolveValidMode(rawDefault, enabled)
+        val customThemeProfile = CustomThemeProfile(
+            backgroundArgb = prefs[Keys.CUSTOM_THEME_BG_COLOR] ?: CustomThemeProfile.DEFAULT_BACKGROUND_ARGB,
+            keyArgb = prefs[Keys.CUSTOM_THEME_KEY_COLOR] ?: CustomThemeProfile.DEFAULT_KEY_ARGB,
+            accentArgb = prefs[Keys.CUSTOM_THEME_ACCENT_COLOR] ?: CustomThemeProfile.DEFAULT_ACCENT_ARGB
+        ).normalized()
         SumireSettings(
             themePreset = prefs[Keys.THEME_PRESET]?.let { name ->
                 SumireThemePreset.entries.firstOrNull { it.name == name }
             } ?: SumireThemePreset.SUMIRE_VIOLET,
+            customThemeProfile = customThemeProfile,
             defaultMode = safeDefault,
             enabledModes = enabled,
             tenKeyInputStyle = prefs[Keys.TENKEY_INPUT_STYLE]?.let { name ->
@@ -121,6 +141,10 @@ class SumirePreferences(private val context: Context) {
             } ?: TenKeyLeftKeyAction.NUMBER_PAD,
             showToolbarModeChip = prefs[Keys.SHOW_TOOLBAR_MODE_CHIP] ?: true,
             numberPadFullWidthDigits = prefs[Keys.NUMBER_PAD_FULL_WIDTH_DIGITS] ?: false,
+            showQwertyNumberRow = prefs[Keys.SHOW_QWERTY_NUMBER_ROW] ?: true,
+            qwertyAbcOffRomajiBehavior = prefs[Keys.QWERTY_ABC_OFF_ROMAJI_BEHAVIOR]?.let { name ->
+                QwertyAbcOffRomajiBehavior.entries.firstOrNull { it.name == name }
+            } ?: QwertyAbcOffRomajiBehavior.HIDE,
             keyHeightDp = prefs[Keys.KEY_HEIGHT_DP] ?: 52f,
             flickSensitivityDp = prefs[Keys.FLICK_SENSITIVITY_DP] ?: 30f,
             touchOffsetXDp = TouchOffsetResolver.clampOffsetDp(prefs[Keys.TOUCH_OFFSET_X_DP] ?: 0f),
@@ -144,6 +168,26 @@ class SumirePreferences(private val context: Context) {
 
     suspend fun updateTheme(preset: SumireThemePreset) {
         context.sumireDataStore.edit { it[Keys.THEME_PRESET] = preset.name }
+    }
+
+    suspend fun updateCustomThemeColor(slot: CustomThemeColorSlot, argb: Int) {
+        val normalized = CustomThemePaletteBuilder.opaqueArgb(argb)
+        context.sumireDataStore.edit { prefs ->
+            when (slot) {
+                CustomThemeColorSlot.BACKGROUND -> prefs[Keys.CUSTOM_THEME_BG_COLOR] = normalized
+                CustomThemeColorSlot.KEY -> prefs[Keys.CUSTOM_THEME_KEY_COLOR] = normalized
+                CustomThemeColorSlot.ACCENT -> prefs[Keys.CUSTOM_THEME_ACCENT_COLOR] = normalized
+            }
+            prefs[Keys.THEME_PRESET] = SumireThemePreset.CUSTOM.name
+        }
+    }
+
+    suspend fun resetCustomThemeProfile() {
+        context.sumireDataStore.edit { prefs ->
+            prefs[Keys.CUSTOM_THEME_BG_COLOR] = CustomThemeProfile.DEFAULT_BACKGROUND_ARGB
+            prefs[Keys.CUSTOM_THEME_KEY_COLOR] = CustomThemeProfile.DEFAULT_KEY_ARGB
+            prefs[Keys.CUSTOM_THEME_ACCENT_COLOR] = CustomThemeProfile.DEFAULT_ACCENT_ARGB
+        }
     }
 
     suspend fun updateDefaultMode(mode: KeyboardInputMode) {
@@ -177,6 +221,10 @@ class SumirePreferences(private val context: Context) {
 
     suspend fun updateNumberPadFullWidthDigits(fullWidth: Boolean) {
         context.sumireDataStore.edit { it[Keys.NUMBER_PAD_FULL_WIDTH_DIGITS] = fullWidth }
+    }
+
+    suspend fun updateQwertyAbcOffRomajiBehavior(behavior: QwertyAbcOffRomajiBehavior) {
+        context.sumireDataStore.edit { it[Keys.QWERTY_ABC_OFF_ROMAJI_BEHAVIOR] = behavior.name }
     }
 
     suspend fun updateKeyHeight(heightDp: Float) {
@@ -234,6 +282,7 @@ class SumirePreferences(private val context: Context) {
                 "markdown" -> prefs[Keys.SHOW_MARKDOWN_TOOLBAR] = value
                 "toolbar_mode_chip" -> prefs[Keys.SHOW_TOOLBAR_MODE_CHIP] = value
                 "numpad_fullwidth" -> prefs[Keys.NUMBER_PAD_FULL_WIDTH_DIGITS] = value
+                "qwerty_number_row" -> prefs[Keys.SHOW_QWERTY_NUMBER_ROW] = value
                 "learning" -> prefs[Keys.ENABLE_LEARNING] = value
                 "emoji" -> prefs[Keys.ENABLE_EMOJI_KAOMOJI] = value
             }
