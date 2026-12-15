@@ -1,0 +1,8 @@
+{
+  "name": "Sumire",
+  "description": "Privacy-first offline Japanese IME keyboard with TenKey flick, QWERTY Romaji, custom FreeFlick layouts, formula/Markdown candidates, dictionaries, and clipboard history.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

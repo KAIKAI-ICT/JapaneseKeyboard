@@ -1,0 +1,350 @@
+package com.kazumaproject.markdownhelperkeyboard.converter.engine
+
+import android.content.Context
+import android.util.Log
+import com.kazumaproject.markdownhelperkeyboard.converter.bitset.SuccinctBitVector
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.BufferedInputStream
+import java.io.InputStream
+import java.io.ObjectInputStream
+import java.util.BitSet
+import java.util.zip.ZipInputStream
+
+data class DictHit(
+    val yomi: String,
+    val surface: String,
+    val cost: Int,
+    val posIndex: Short = 0
+)
+
+/**
+ * Pure-Kotlin reader for Sumire's bundled LOUDS + TokenArray binary dictionaries in `assets/`.
+ * Mirrors the exact bit layout used in `louds_native.cpp` (`yomiChildrenRange`, `yomiGetTermId`,
+ * `getTokenRange`, `tangoGetLetter`) backed by `SuccinctBitVector`.
+ */
+class LoudsTripleDictionary(
+    private val yomiLbs: BitSet,
+    private val yomiLbsVec: SuccinctBitVector,
+    private val yomiIsLeaf: BitSet,
+    private val yomiLeafVec: SuccinctBitVector,
+    private val yomiLabels: CharArray,
+    private val yomiTermIds: IntArray,
+    private val tangoLbsVec: SuccinctBitVector,
+    private val tangoLabels: CharArray,
+    private val tokenPosIndices: ShortArray,
+    private val tokenWordCosts: ShortArray,
+    private val tokenNodeIds: IntArray,
+    private val tokenBvVec: SuccinctBitVector
+) {
+    private fun yomiChildrenRange(pos: Int): Triple<Int, Int, Int>? {
+        if (pos < 0) return null
+        val r = yomiLbsVec.rank1(pos)
+        val delim = yomiLbsVec.select0(r)
+        if (delim < 0) return null
+        val cs = delim + 1
+        if (cs <= pos || cs >= yomiLbs.size() || !yomiLbs[cs]) return null
+        val fl = delim - r + 2
+        if (fl < 0 || fl >= yomiLabels.size) return null
+        val endDelim = yomiLbs.nextClearBit(cs + 1)
+        val ce = minOf(endDelim, cs + (yomiLabels.size - fl))
+        return if (cs < ce) Triple(cs, ce, fl) else null
+    }
+
+    private fun yomiTraverse(pos: Int, ch: Char): Int {
+        val (cs, ce, fl) = yomiChildrenRange(pos) ?: return -1
+        for (idx in 0 until (ce - cs)) {
+            if (yomiLabels[fl + idx] == ch) return cs + idx
+        }
+        return -1
+    }
+
+    private fun yomiGetTermId(nodeIndex: Int): Int {
+        if (nodeIndex < 0 || nodeIndex >= yomiIsLeaf.size() || !yomiIsLeaf[nodeIndex]) return -1
+        val leafIdx = yomiLeafVec.rank1(nodeIndex) - 1
+        if (leafIdx !in yomiTermIds.indices) return -1
+        return yomiTermIds[leafIdx]
+    }
+
+    private fun tangoGetLetter(tokenNodeBitIndex: Int): String {
+        val sb = StringBuilder()
+        var cur = tokenNodeBitIndex
+        var guard = 0
+        while (cur > 0 && guard++ < 128) {
+            val nodeId = tangoLbsVec.rank1(cur)
+            if (nodeId < 0 || nodeId >= tangoLabels.size) break
+            if (nodeId > 1) {
+                sb.append(tangoLabels[nodeId])
+            }
+            if (nodeId == 0) break
+            val r0 = tangoLbsVec.rank0(cur)
+            cur = tangoLbsVec.select1(r0)
+        }
+        return sb.reverse().toString()
+    }
+
+    private fun tokensForTermId(termId: Int, yomi: String, limit: Int): List<DictHit> {
+        if (termId < 1) return emptyList()
+        val startSel0 = tokenBvVec.select0(termId)
+        if (startSel0 < 0) return emptyList()
+        val startRank = (startSel0 + 1) - termId
+        val nextZero = findNextZero(startSel0 + 1)
+        val endRank = minOf(
+            tokenWordCosts.size,
+            if (nextZero < 0) tokenWordCosts.size else startRank + (nextZero - startSel0 - 1)
+        )
+        if (startRank >= endRank || startRank < 0) return emptyList()
+        val out = ArrayList<DictHit>(minOf(limit, endRank - startRank))
+        for (rank in startRank until endRank) {
+            val surface = tangoGetLetter(tokenNodeIds[rank])
+            if (surface.isNotEmpty()) {
+                out.add(
+                    DictHit(
+                        yomi = yomi,
+                        surface = surface,
+                        cost = tokenWordCosts[rank].toInt(),
+                        posIndex = tokenPosIndices[rank]
+                    )
+                )
+                if (out.size >= limit) break
+            }
+        }
+        return out
+    }
+
+    private fun findNextZero(fromBit: Int): Int {
+        val maxSize = tokenBvVec.size()
+        var p = fromBit
+        while (p < maxSize) {
+            if (tokenBvVec.rank0(p) > tokenBvVec.rank0(p - 1)) return p
+            p++
+        }
+        return -1
+    }
+
+    fun exactSearch(yomi: String, limit: Int = 24): List<DictHit> {
+        if (yomi.isEmpty()) return emptyList()
+        var pos = 0
+        for (ch in yomi) {
+            pos = yomiTraverse(pos, ch)
+            if (pos < 0) return emptyList()
+        }
+        val termId = yomiGetTermId(pos)
+        if (termId < 0) return emptyList()
+        return tokensForTermId(termId, yomi, limit)
+    }
+
+    fun commonPrefixSearch(text: String, startIndex: Int = 0, limitPerLength: Int = 8): List<Pair<Int, List<DictHit>>> {
+        if (startIndex >= text.length) return emptyList()
+        val results = ArrayList<Pair<Int, List<DictHit>>>()
+        var pos = 0
+        val yomiBuf = StringBuilder()
+        for (i in startIndex until text.length) {
+            val ch = text[i]
+            pos = yomiTraverse(pos, ch)
+            if (pos < 0) break
+            yomiBuf.append(ch)
+            val termId = yomiGetTermId(pos)
+            if (termId >= 1) {
+                val hits = tokensForTermId(termId, yomiBuf.toString(), limitPerLength)
+                if (hits.isNotEmpty()) {
+                    results.add((i + 1) to hits)
+                }
+            }
+        }
+        return results
+    }
+
+    fun predictiveSearch(prefix: String, maxTerms: Int = 12, limitPerTerm: Int = 4): List<DictHit> {
+        if (prefix.isEmpty()) return emptyList()
+        var pos = 0
+        for (ch in prefix) {
+            pos = yomiTraverse(pos, ch)
+            if (pos < 0) return emptyList()
+        }
+        val out = ArrayList<DictHit>()
+        val queue = ArrayDeque<Pair<Int, String>>()
+        queue.addLast(pos to prefix)
+        var visited = 0
+        while (queue.isNotEmpty() && visited < maxTerms * 8 && out.size < maxTerms * limitPerTerm) {
+            val (curPos, curYomi) = queue.removeFirst()
+            visited++
+            val termId = yomiGetTermId(curPos)
+            if (termId >= 1 && curYomi.length > prefix.length) {
+                out.addAll(tokensForTermId(termId, curYomi, limitPerTerm))
+            }
+            val (cs, ce, fl) = yomiChildrenRange(curPos) ?: continue
+            val cap = minOf(ce - cs, 10)
+            for (idx in 0 until cap) {
+                queue.addLast((cs + idx) to (curYomi + yomiLabels[fl + idx]))
+            }
+        }
+        return out
+    }
+
+    fun sampleAllSurfaces(maxSurfaces: Int = 300): List<String> {
+        val out = LinkedHashSet<String>(maxSurfaces)
+        val maxNode = minOf(tangoLabels.size - 1, 8000)
+        // Walk tokenNodeIds in order to collect valid leaf surfaces cleanly
+        for (i in tokenNodeIds.indices) {
+            val s = tangoGetLetter(tokenNodeIds[i])
+            if (s.isNotEmpty()) {
+                out.add(s)
+                if (out.size >= maxSurfaces) break
+            }
+        }
+        return out.toList()
+    }
+
+    companion object {
+        fun loadFromStreams(
+            yomiStream: InputStream,
+            tangoStream: InputStream,
+            tokenStream: InputStream
+        ): LoudsTripleDictionary {
+            val (yLbs, yLeaf, yLabels, yTermIds) = ObjectInputStream(BufferedInputStream(yomiStream)).use { ois ->
+                val lbs = ois.readObject() as BitSet
+                val isLeaf = ois.readObject() as BitSet
+                val labels = ois.readObject() as CharArray
+                val termIds = ois.readObject() as IntArray
+                Quad(lbs, isLeaf, labels, termIds)
+            }
+            val (tLbs, _, tLabels) = ObjectInputStream(BufferedInputStream(tangoStream)).use { ois ->
+                val lbs = ois.readObject() as BitSet
+                val isLeaf = ois.readObject() as BitSet
+                val labels = ois.readObject() as CharArray
+                Triple(lbs, isLeaf, labels)
+            }
+            val (posIndices, wordCosts, nodeIds, tokBv) = ObjectInputStream(BufferedInputStream(tokenStream)).use { ois ->
+                val pos = ois.readObject() as ShortArray
+                val costs = ois.readObject() as ShortArray
+                val nodes = ois.readObject() as IntArray
+                val bv = ois.readObject() as BitSet
+                Quad(pos, costs, nodes, bv)
+            }
+            return LoudsTripleDictionary(
+                yomiLbs = yLbs,
+                yomiLbsVec = SuccinctBitVector(yLbs),
+                yomiIsLeaf = yLeaf,
+                yomiLeafVec = SuccinctBitVector(yLeaf),
+                yomiLabels = yLabels,
+                yomiTermIds = yTermIds,
+                tangoLbsVec = SuccinctBitVector(tLbs),
+                tangoLabels = tLabels,
+                tokenPosIndices = posIndices,
+                tokenWordCosts = wordCosts,
+                tokenNodeIds = nodeIds,
+                tokenBvVec = SuccinctBitVector(tokBv)
+            )
+        }
+    }
+}
+
+private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+
+class SumireDictionaryStore(private val context: Context) {
+    @Volatile var systemDict: LoudsTripleDictionary? = null
+        private set
+    @Volatile var emojiDict: LoudsTripleDictionary? = null
+        private set
+    @Volatile var emoticonDict: LoudsTripleDictionary? = null
+        private set
+    @Volatile var symbolDict: LoudsTripleDictionary? = null
+        private set
+    @Volatile var kotowazaDict: LoudsTripleDictionary? = null
+        private set
+    @Volatile var singleKanjiDict: LoudsTripleDictionary? = null
+        private set
+    @Volatile var readingCorrectionDict: LoudsTripleDictionary? = null
+        private set
+
+    @Volatile var emojiGallery: List<String> = emptyList()
+        private set
+    @Volatile var emoticonGallery: List<String> = emptyList()
+        private set
+    @Volatile var symbolGallery: List<String> = emptyList()
+        private set
+
+    @Volatile var isSystemReady: Boolean = false
+        private set
+
+    suspend fun loadFastDictionaries() = withContext(Dispatchers.IO) {
+        if (emojiDict == null) {
+            emojiDict = runCatching {
+                LoudsTripleDictionary.loadFromStreams(
+                    context.assets.open("emoji/yomi_emoji.dat"),
+                    context.assets.open("emoji/tango_emoji.dat"),
+                    context.assets.open("emoji/token_emoji.dat"),
+                )
+            }.onFailure { Log.w("SumireDict", "emoji load failed", it) }.getOrNull()
+            emojiGallery = emojiDict?.sampleAllSurfaces(240).orEmpty()
+        }
+        if (emoticonDict == null) {
+            emoticonDict = runCatching {
+                LoudsTripleDictionary.loadFromStreams(
+                    context.assets.open("emoticon/yomi_emoticon.dat"),
+                    context.assets.open("emoticon/tango_emoticon.dat"),
+                    context.assets.open("emoticon/token_emoticon.dat"),
+                )
+            }.onFailure { Log.w("SumireDict", "emoticon load failed", it) }.getOrNull()
+            emoticonGallery = emoticonDict?.sampleAllSurfaces(160).orEmpty()
+        }
+        if (symbolDict == null) {
+            symbolDict = runCatching {
+                LoudsTripleDictionary.loadFromStreams(
+                    context.assets.open("symbol/yomi_symbol.dat"),
+                    context.assets.open("symbol/tango_symbol.dat"),
+                    context.assets.open("symbol/token_symbol.dat"),
+                )
+            }.onFailure { Log.w("SumireDict", "symbol load failed", it) }.getOrNull()
+            symbolGallery = symbolDict?.sampleAllSurfaces(200).orEmpty()
+        }
+        if (kotowazaDict == null) {
+            kotowazaDict = runCatching {
+                LoudsTripleDictionary.loadFromStreams(
+                    context.assets.open("kotowaza/yomi_kotowaza.dat"),
+                    context.assets.open("kotowaza/tango_kotowaza.dat"),
+                    context.assets.open("kotowaza/token_kotowaza.dat"),
+                )
+            }.getOrNull()
+        }
+        if (singleKanjiDict == null) {
+            singleKanjiDict = runCatching {
+                LoudsTripleDictionary.loadFromStreams(
+                    context.assets.open("single_kanji/yomi_singleKanji.dat"),
+                    context.assets.open("single_kanji/tango_singleKanji.dat"),
+                    context.assets.open("single_kanji/token_singleKanji.dat"),
+                )
+            }.getOrNull()
+        }
+        if (readingCorrectionDict == null) {
+            readingCorrectionDict = runCatching {
+                LoudsTripleDictionary.loadFromStreams(
+                    context.assets.open("reading_correction/yomi_reading_correction.dat"),
+                    context.assets.open("reading_correction/tango_reading_correction.dat"),
+                    context.assets.open("reading_correction/token_reading_correction.dat"),
+                )
+            }.getOrNull()
+        }
+    }
+
+    suspend fun loadSystemDictionary() = withContext(Dispatchers.IO) {
+        if (systemDict != null) return@withContext
+        systemDict = runCatching {
+            openZipEntry("system/yomi.dat.zip").use { y ->
+                openZipEntry("system/tango.dat.zip").use { t ->
+                    openZipEntry("system/token.dat.zip").use { k ->
+                        LoudsTripleDictionary.loadFromStreams(y, t, k)
+                    }
+                }
+            }
+        }.onFailure { Log.w("SumireDict", "system dict load failed", it) }.getOrNull()
+        isSystemReady = systemDict != null
+    }
+
+    private fun openZipEntry(assetPath: String): InputStream {
+        val zis = ZipInputStream(BufferedInputStream(context.assets.open(assetPath)))
+        zis.nextEntry
+        return zis
+    }
+}

@@ -1,0 +1,328 @@
+package com.kazumaproject.markdownhelperkeyboard.custom_extensions.petal
+
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.hypot
+
+enum class PetalZone {
+    CENTER,
+    PETAL_LEFT,
+    PETAL_UP_LEFT,
+    PETAL_UP,
+    PETAL_UP_RIGHT,
+    PETAL_RIGHT,
+    MODIFIER_SECTOR
+}
+
+data class PetalStageLayout(
+    val center: String,
+    val left: String,
+    val upLeft: String,
+    val up: String,
+    val upRight: String,
+    val right: String
+) {
+    fun charFor(zone: PetalZone): String? = when (zone) {
+        PetalZone.CENTER -> center
+        PetalZone.PETAL_LEFT -> left
+        PetalZone.PETAL_UP_LEFT -> upLeft
+        PetalZone.PETAL_UP -> up
+        PetalZone.PETAL_UP_RIGHT -> upRight
+        PetalZone.PETAL_RIGHT -> right
+        PetalZone.MODIFIER_SECTOR -> null
+    }
+}
+
+data class PetalKeySpec(
+    val id: String,
+    val label: String,
+    val stages: List<PetalStageLayout>,
+    val subHint: String = ""
+) {
+    init {
+        require(stages.isNotEmpty()) { "PetalKeySpec must have at least one stage" }
+    }
+
+    val stageCount: Int get() = stages.size
+    val supportsModifierCycle: Boolean get() = stages.size > 1
+
+    fun layoutForStage(stageIndex: Int): PetalStageLayout =
+        stages[stageIndex.coerceIn(0, stages.lastIndex)]
+
+    fun charFor(stageIndex: Int, zone: PetalZone): String? =
+        layoutForStage(stageIndex).charFor(zone)
+}
+
+object PetalKeyMaps {
+    val ROW_KEYS: List<List<PetalKeySpec>> = listOf(
+        listOf(
+            PetalKeySpec(
+                id = "a",
+                label = "あ",
+                subHint = "いうえお",
+                stages = listOf(
+                    PetalStageLayout("あ", "あ", "い", "う", "え", "お"),
+                    PetalStageLayout("ぁ", "ぁ", "ぃ", "ぅ", "ぇ", "ぉ")
+                )
+            ),
+            PetalKeySpec(
+                id = "ka",
+                label = "か",
+                subHint = "きくけこ",
+                stages = listOf(
+                    PetalStageLayout("か", "か", "き", "く", "け", "こ"),
+                    PetalStageLayout("が", "が", "ぎ", "ぐ", "げ", "ご")
+                )
+            ),
+            PetalKeySpec(
+                id = "sa",
+                label = "さ",
+                subHint = "しすせそ",
+                stages = listOf(
+                    PetalStageLayout("さ", "さ", "し", "す", "せ", "そ"),
+                    PetalStageLayout("ざ", "ざ", "じ", "ず", "ぜ", "ぞ")
+                )
+            )
+        ),
+        listOf(
+            PetalKeySpec(
+                id = "ta",
+                label = "た",
+                subHint = "ちつてと",
+                stages = listOf(
+                    PetalStageLayout("た", "た", "ち", "つ", "て", "と"),
+                    PetalStageLayout("っ", "だ", "ぢ", "づ", "で", "ど")
+                )
+            ),
+            PetalKeySpec(
+                id = "na",
+                label = "な",
+                subHint = "にぬねの",
+                stages = listOf(
+                    PetalStageLayout("な", "な", "に", "ぬ", "ね", "の")
+                )
+            ),
+            PetalKeySpec(
+                id = "ha",
+                label = "は",
+                subHint = "ひふへほ",
+                stages = listOf(
+                    PetalStageLayout("は", "は", "ひ", "ふ", "へ", "ほ"),
+                    PetalStageLayout("ば", "ば", "び", "ぶ", "べ", "ぼ"),
+                    PetalStageLayout("ぱ", "ぱ", "ぴ", "ぷ", "ぺ", "ぽ")
+                )
+            )
+        ),
+        listOf(
+            PetalKeySpec(
+                id = "ma",
+                label = "ま",
+                subHint = "みむめも",
+                stages = listOf(
+                    PetalStageLayout("ま", "ま", "み", "む", "め", "も")
+                )
+            ),
+            PetalKeySpec(
+                id = "ya",
+                label = "や",
+                subHint = "「ゆ」よ",
+                stages = listOf(
+                    PetalStageLayout("や", "や", "「", "ゆ", "」", "よ"),
+                    PetalStageLayout("ゃ", "ゃ", "「", "ゅ", "」", "ょ")
+                )
+            ),
+            PetalKeySpec(
+                id = "ra",
+                label = "ら",
+                subHint = "りるれろ",
+                stages = listOf(
+                    PetalStageLayout("ら", "ら", "り", "る", "れ", "ろ")
+                )
+            )
+        )
+    )
+
+    val WA_KEY = PetalKeySpec(
+        id = "wa",
+        label = "わ",
+        subHint = "をんー",
+        stages = listOf(
+            PetalStageLayout("わ", "わ", "を", "ん", "ー", "〜"),
+            PetalStageLayout("ゎ", "ゎ", "を", "ん", "ー", "〜")
+        )
+    )
+
+    val PUNCT_KEY = PetalKeySpec(
+        id = "punct",
+        label = "、。",
+        subHint = "。?!",
+        stages = listOf(
+            PetalStageLayout("、", "、", "。", "？", "！", "・")
+        )
+    )
+
+    private val ALL_BY_ID: Map<String, PetalKeySpec> =
+        (ROW_KEYS.flatten() + WA_KEY + PUNCT_KEY).associateBy { it.id }
+
+    fun findById(id: String): PetalKeySpec? = ALL_BY_ID[id]
+}
+
+data class PetalGestureState(
+    val activeZone: PetalZone = PetalZone.CENTER,
+    val stageIndex: Int = 0
+)
+
+data class PetalMoveResult(
+    val state: PetalGestureState,
+    val stageChanged: Boolean
+)
+
+/**
+ * Pure Kotlin state machine for radial single-stroke petal input.
+ *
+ * Angle convention (screen coordinates: +x right, +y down, normalized to [0, 360)):
+ * - MODIFIER_SECTOR: [20°, 160°] (wide bottom fan centered at 90°)
+ * - PETAL_LEFT:      (160°, 204°]
+ * - PETAL_UP_LEFT:   (204°, 248°]
+ * - PETAL_UP:        (248°, 292°] (centered at 270°)
+ * - PETAL_UP_RIGHT:  (292°, 336°]
+ * - PETAL_RIGHT:     (336°, 360°) U [0°, 20°)
+ */
+class PetalGestureResolver(
+    private val centerRadiusPx: Float,
+    private val radialHysteresisPx: Float = centerRadiusPx * 0.2f,
+    private val angleHysteresisDeg: Float = 6f
+) {
+    private var currentZone: PetalZone = PetalZone.CENTER
+    private var stageIndex: Int = 0
+    private var inModifierSector: Boolean = false
+
+    fun reset() {
+        currentZone = PetalZone.CENTER
+        stageIndex = 0
+        inModifierSector = false
+    }
+
+    fun onDown(): PetalGestureState {
+        reset()
+        return PetalGestureState(activeZone = currentZone, stageIndex = stageIndex)
+    }
+
+    fun onMove(deltaX: Float, deltaY: Float, spec: PetalKeySpec): PetalMoveResult {
+        val nextZone = resolveNextZone(deltaX, deltaY)
+        currentZone = nextZone
+
+        var stageChanged = false
+        if (nextZone == PetalZone.MODIFIER_SECTOR) {
+            if (!inModifierSector) {
+                inModifierSector = true
+                if (spec.supportsModifierCycle) {
+                    stageIndex = (stageIndex + 1) % spec.stageCount
+                    stageChanged = true
+                }
+            }
+        } else {
+            inModifierSector = false
+        }
+
+        return PetalMoveResult(
+            state = PetalGestureState(activeZone = currentZone, stageIndex = stageIndex),
+            stageChanged = stageChanged
+        )
+    }
+
+    /**
+     * Resolves the committed character upon finger release.
+     * Returns `null` when released inside [PetalZone.MODIFIER_SECTOR] (cancelled gesture).
+     */
+    fun onUp(deltaX: Float, deltaY: Float, spec: PetalKeySpec): String? {
+        val result = onMove(deltaX, deltaY, spec)
+        val committed = spec.charFor(result.state.stageIndex, result.state.activeZone)
+        reset()
+        return committed
+    }
+
+    private fun resolveNextZone(deltaX: Float, deltaY: Float): PetalZone {
+        val distance = hypot(deltaX, deltaY)
+        val exitCenterRadius = (centerRadiusPx - radialHysteresisPx).coerceAtLeast(1f)
+
+        if (currentZone == PetalZone.CENTER) {
+            if (distance < centerRadiusPx) {
+                return PetalZone.CENTER
+            }
+        } else {
+            if (distance <= exitCenterRadius) {
+                return PetalZone.CENTER
+            }
+        }
+
+        val angleDeg = normalizeAngleDeg(atan2(deltaY.toDouble(), deltaX.toDouble()) * 180.0 / PI)
+        val rawZone = classifyAngleDeg(angleDeg)
+        if (currentZone == PetalZone.CENTER || rawZone == currentZone) {
+            return rawZone
+        }
+
+        val angularGap = angularDistanceToZoneDeg(angleDeg, currentZone)
+        return if (angularGap < angleHysteresisDeg) currentZone else rawZone
+    }
+
+    companion object {
+        const val MODIFIER_MIN_DEG = 20f
+        const val MODIFIER_MAX_DEG = 160f
+        const val LEFT_MAX_DEG = 204f
+        const val UP_LEFT_MAX_DEG = 248f
+        const val UP_MAX_DEG = 292f
+        const val UP_RIGHT_MAX_DEG = 336f
+
+        fun defaultCenterRadiusPx(flickSensitivityDp: Float, density: Float): Float =
+            (flickSensitivityDp * 0.75f).coerceIn(18f, 36f) * density
+
+        fun normalizeAngleDeg(deg: Double): Float {
+            var m = (deg % 360.0).toFloat()
+            if (m < 0f) m += 360f
+            return if (m >= 360f) 0f else m
+        }
+
+        fun classifyAngleDeg(angleDeg: Float): PetalZone {
+            val a = normalizeAngleDeg(angleDeg.toDouble())
+            return when {
+                a in MODIFIER_MIN_DEG..MODIFIER_MAX_DEG -> PetalZone.MODIFIER_SECTOR
+                a > MODIFIER_MAX_DEG && a <= LEFT_MAX_DEG -> PetalZone.PETAL_LEFT
+                a > LEFT_MAX_DEG && a <= UP_LEFT_MAX_DEG -> PetalZone.PETAL_UP_LEFT
+                a > UP_LEFT_MAX_DEG && a <= UP_MAX_DEG -> PetalZone.PETAL_UP
+                a > UP_MAX_DEG && a <= UP_RIGHT_MAX_DEG -> PetalZone.PETAL_UP_RIGHT
+                else -> PetalZone.PETAL_RIGHT
+            }
+        }
+
+        fun angularDistanceToZoneDeg(angleDeg: Float, zone: PetalZone): Float {
+            val a = normalizeAngleDeg(angleDeg.toDouble())
+            return when (zone) {
+                PetalZone.CENTER -> 0f
+                PetalZone.MODIFIER_SECTOR -> intervalDistance(a, MODIFIER_MIN_DEG, MODIFIER_MAX_DEG)
+                PetalZone.PETAL_LEFT -> intervalDistance(a, MODIFIER_MAX_DEG, LEFT_MAX_DEG)
+                PetalZone.PETAL_UP_LEFT -> intervalDistance(a, LEFT_MAX_DEG, UP_LEFT_MAX_DEG)
+                PetalZone.PETAL_UP -> intervalDistance(a, UP_LEFT_MAX_DEG, UP_MAX_DEG)
+                PetalZone.PETAL_UP_RIGHT -> intervalDistance(a, UP_MAX_DEG, UP_RIGHT_MAX_DEG)
+                PetalZone.PETAL_RIGHT -> {
+                    val distRightUpper = intervalDistance(a, UP_RIGHT_MAX_DEG, 360f)
+                    val distRightLower = intervalDistance(a, 0f, MODIFIER_MIN_DEG)
+                    minOf(distRightUpper, distRightLower)
+                }
+            }
+        }
+
+        private fun intervalDistance(angle: Float, start: Float, end: Float): Float {
+            if (angle in start..end) return 0f
+            val dStart = shortestCircleDiff(angle, start)
+            val dEnd = shortestCircleDiff(angle, end)
+            return minOf(dStart, dEnd)
+        }
+
+        private fun shortestCircleDiff(a: Float, b: Float): Float {
+            val diff = abs(a - b) % 360f
+            return if (diff > 180f) 360f - diff else diff
+        }
+    }
+}
