@@ -108,4 +108,19 @@ class InputModeManagerTest {
         assertTrue(numPad.toggleNumberPad(hasComposingText = false) {}.isNumberPadActive)
         assertEquals(KeyboardInputMode.TENKEY_FLICK, numPad.returnToPreviousMode(hasComposingText = false) {})
     }
+
+    @Test
+    fun modeSwitchLabelDisplaysNextEnabledModeInsteadOfCurrentMode() {
+        val twoModes = setOf(KeyboardInputMode.TENKEY_FLICK, KeyboardInputMode.QWERTY_ENGLISH)
+        assertEquals("かな", InputModeManager.modeSwitchLabel(KeyboardInputMode.QWERTY_ENGLISH, twoModes))
+        assertEquals("ABC", InputModeManager.modeSwitchLabel(KeyboardInputMode.TENKEY_FLICK, twoModes))
+
+        val allModes = InputModeManager.DEFAULT_ENABLED_MODES
+        assertEquals("50音", InputModeManager.modeSwitchLabel(KeyboardInputMode.QWERTY_ENGLISH, allModes))
+        assertEquals("ABC", InputModeManager.modeSwitchLabel(KeyboardInputMode.QWERTY_ROMAJI, allModes))
+        assertEquals("かな", InputModeManager.modeSwitchLabel(KeyboardInputMode.CUSTOM, allModes))
+
+        val onlyAbc = setOf(KeyboardInputMode.QWERTY_ENGLISH)
+        assertEquals("ABC", InputModeManager.modeSwitchLabel(KeyboardInputMode.QWERTY_ENGLISH, onlyAbc))
+    }
 }

@@ -105,6 +105,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.flick.DeleteKeyFlickStage
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.flick.DeleteKeyTwoStageDetector
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.mode.InputModeManager
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.numpad.NumberPadLayout
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.petal.PetalGestureResolver
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.petal.PetalGestureState
@@ -758,16 +759,17 @@ private fun TenKeyFlickGrid(
                                 contentDesc = "Open number pad"
                             ) { onHaptic(); controller.toggleNumberPad() }
                         } else {
+                            val nextModeLabel = InputModeManager.modeSwitchLabel(state.mode, state.enabledModes)
                             ActionKey(
                                 keyId = "tenkey_left_1",
                                 registry = registry,
-                                label = state.mode.shortLabel,
+                                label = nextModeLabel,
                                 palette = palette,
                                 height = rowH,
                                 modifier = Modifier
                                     .weight(0.85f)
                                     .testTag("tenkey_mode_button"),
-                                contentDesc = "Cycle keyboard mode"
+                                contentDesc = "Cycle keyboard mode to $nextModeLabel"
                             ) { onHaptic(); controller.cycleMode() }
                         }
                         else -> ActionKey(
@@ -866,15 +868,28 @@ private fun TenKeyFlickGrid(
                     .zIndex(if (activePetalKeys.containsValue(3)) 30f else 0f),
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
+                val englishEnabled = KeyboardInputMode.QWERTY_ENGLISH in state.enabledModes
+                val abcOrNextLabel = if (englishEnabled) {
+                    "ABC"
+                } else {
+                    InputModeManager.modeSwitchLabel(state.mode, state.enabledModes)
+                }
                 ActionKey(
                     keyId = "tenkey_r3_abc",
                     registry = registry,
-                    label = "ABC",
+                    label = abcOrNextLabel,
                     palette = palette,
                     height = rowH,
                     modifier = Modifier.weight(0.85f),
-                    contentDesc = "Switch to English QWERTY"
-                ) { onHaptic(); controller.setMode(KeyboardInputMode.QWERTY_ENGLISH) }
+                    contentDesc = if (englishEnabled) "Switch to English QWERTY" else "Switch to $abcOrNextLabel"
+                ) {
+                    onHaptic()
+                    if (englishEnabled) {
+                        controller.setMode(KeyboardInputMode.QWERTY_ENGLISH)
+                    } else {
+                        controller.cycleMode()
+                    }
+                }
 
                 ActionKey(
                     keyId = "tenkey_r3_dakuten",
@@ -1626,14 +1641,17 @@ private fun QwertyKeyboardGrid(
             }
             // Row 4
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                val nextModeLabel = InputModeManager.modeSwitchLabel(state.mode, state.enabledModes)
                 ActionKey(
                     keyId = "qwerty_mode",
                     registry = registry,
-                    label = state.mode.shortLabel,
+                    label = nextModeLabel,
                     palette = palette,
                     height = rowH,
-                    modifier = Modifier.weight(1.3f),
-                    contentDesc = "Switch mode"
+                    modifier = Modifier
+                        .weight(1.3f)
+                        .testTag("qwerty_mode_button"),
+                    contentDesc = "Switch mode to $nextModeLabel"
                 ) { onHaptic(); controller.cycleMode() }
 
                 ActionKey(
@@ -1786,7 +1804,18 @@ private fun GojuonKeyboardGrid(
                 }
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                ActionKey("gojuon_mode", registry, "モード", palette, rowH, Modifier.weight(1.3f), contentDesc = "Cycle mode") {
+                val nextModeLabel = InputModeManager.modeSwitchLabel(state.mode, state.enabledModes)
+                ActionKey(
+                    keyId = "gojuon_mode",
+                    registry = registry,
+                    label = nextModeLabel,
+                    palette = palette,
+                    height = rowH,
+                    modifier = Modifier
+                        .weight(1.3f)
+                        .testTag("gojuon_mode_button"),
+                    contentDesc = "Switch mode to $nextModeLabel"
+                ) {
                     onHaptic(); controller.cycleMode()
                 }
                 ActionKey("gojuon_space", registry, "変換 / 空白", palette, rowH, Modifier.weight(2.6f), isSpecial = false, contentDesc = "Space") {
@@ -1866,7 +1895,18 @@ private fun CustomFreeFlickGrid(
                 }
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                ActionKey("custom_mode", registry, state.mode.shortLabel, palette, rowH, Modifier.weight(1f), contentDesc = "Switch mode") {
+                val nextModeLabel = InputModeManager.modeSwitchLabel(state.mode, state.enabledModes)
+                ActionKey(
+                    keyId = "custom_mode",
+                    registry = registry,
+                    label = nextModeLabel,
+                    palette = palette,
+                    height = rowH,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("custom_mode_button"),
+                    contentDesc = "Switch mode to $nextModeLabel"
+                ) {
                     onHaptic(); controller.cycleMode()
                 }
                 ActionKey("custom_space", registry, "変換 / 空白", palette, rowH, Modifier.weight(2f), isSpecial = false, contentDesc = "Space") {
