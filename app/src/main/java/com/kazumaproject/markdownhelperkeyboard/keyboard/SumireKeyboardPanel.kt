@@ -112,6 +112,9 @@ import com.kazumaproject.markdownhelperkeyboard.custom_extensions.petal.PetalGes
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.petal.PetalKeyMaps
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.petal.PetalKeySpec
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.petal.PetalZone
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.qwerty.QwertyBottomKeyKind
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.qwerty.QwertyLayoutSpec
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.qwerty.QwertySubMode
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.symbol.RecentSymbolEntry
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.symbol.SymbolCatalog
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.symbol.SymbolCategory
@@ -177,7 +180,11 @@ fun SumireKeyboardPanel(
     controller: KeyboardController,
     modifier: Modifier = Modifier
 ) {
-    val palette = paletteForPreset(settings.themePreset, isSystemInDarkTheme())
+    val palette = paletteForPreset(
+        preset = settings.themePreset,
+        isSystemDark = isSystemInDarkTheme(),
+        customProfile = settings.customThemeProfile
+    )
     val view = LocalView.current
     val context = LocalContext.current
 
@@ -1565,10 +1572,15 @@ private fun QwertyKeyboardGrid(
     onStageEntryHaptic: () -> Unit,
     onStrongHaptic: () -> Unit
 ) {
-    val rowH = (settings.keyHeightDp * 0.88f).coerceAtLeast(40f).dp
-    val row1 = listOf('q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p')
-    val row2 = listOf('a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l')
-    val row3 = listOf('z', 'x', 'c', 'v', 'b', 'n', 'm')
+    val subMode = state.qwertySubMode
+    val isSymbolMode = subMode != QwertySubMode.LETTERS
+    val showNumberRow = settings.showQwertyNumberRow || isSymbolMode
+    val rowH = if (showNumberRow) {
+        (settings.keyHeightDp * 0.80f).coerceAtLeast(38f).dp
+    } else {
+        (settings.keyHeightDp * 0.88f).coerceAtLeast(40f).dp
+    }
+    val numRowH = (settings.keyHeightDp * 0.72f).coerceAtLeast(34f).dp
     val upper = state.isShift || state.isCapsLock
 
     KeyboardTouchSurface(settings = settings) { registry ->
@@ -1576,144 +1588,363 @@ private fun QwertyKeyboardGrid(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+            verticalArrangement = Arrangement.spacedBy(if (showNumberRow) 4.dp else 5.dp)
         ) {
-            // Row 1
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                row1.forEach { ch ->
-                    val display = if (upper && state.mode == KeyboardInputMode.QWERTY_ENGLISH) ch.uppercaseChar() else ch
-                    QwertyCharKey("qwerty_r1_$ch", registry, display.toString(), palette, rowH, Modifier.weight(1f)) {
-                        onHaptic()
-                        controller.onRomajiChar(display)
-                    }
-                }
-            }
-            // Row 2
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                row2.forEach { ch ->
-                    val display = if (upper && state.mode == KeyboardInputMode.QWERTY_ENGLISH) ch.uppercaseChar() else ch
-                    QwertyCharKey("qwerty_r2_$ch", registry, display.toString(), palette, rowH, Modifier.weight(1f)) {
-                        onHaptic()
-                        controller.onRomajiChar(display)
-                    }
-                }
-            }
-            // Row 3
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                ActionKey(
-                    keyId = "qwerty_shift",
-                    registry = registry,
-                    label = if (state.isCapsLock) "CAPS" else "⇧",
-                    palette = palette,
-                    height = rowH,
-                    modifier = Modifier.weight(1.4f),
-                    isAccent = state.isShift || state.isCapsLock,
-                    icon = Icons.Default.KeyboardCapslock,
-                    contentDesc = "Shift"
-                ) { onHaptic(); controller.toggleShift() }
-
-                row3.forEach { ch ->
-                    val display = if (upper && state.mode == KeyboardInputMode.QWERTY_ENGLISH) ch.uppercaseChar() else ch
-                    QwertyCharKey("qwerty_r3_$ch", registry, display.toString(), palette, rowH, Modifier.weight(1f)) {
-                        onHaptic()
-                        controller.onRomajiChar(display)
-                    }
-                }
-
-                DeleteActionKey(
-                    keyId = "qwerty_delete",
-                    registry = registry,
-                    hasComposingText = state.fullComposingDisplay.isNotEmpty(),
-                    settings = settings,
-                    palette = palette,
-                    height = rowH,
-                    modifier = Modifier.weight(1.4f),
-                    controller = controller,
-                    onNormalHaptic = onHaptic,
-                    onStageEntryHaptic = onStageEntryHaptic,
-                    onStrongHaptic = onStrongHaptic
-                )
-            }
-            // Row 4
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                val nextModeLabel = InputModeManager.modeSwitchLabel(state.mode, state.enabledModes)
-                ActionKey(
-                    keyId = "qwerty_mode",
-                    registry = registry,
-                    label = nextModeLabel,
-                    palette = palette,
-                    height = rowH,
+            // Optional Row 0: 1..0 Number Row (always shown in symbol mode or when enabled in settings)
+            if (showNumberRow) {
+                Row(
                     modifier = Modifier
-                        .weight(1.3f)
-                        .testTag("qwerty_mode_button"),
-                    contentDesc = "Switch mode to $nextModeLabel"
-                ) { onHaptic(); controller.cycleMode() }
+                        .fillMaxWidth()
+                        .testTag("qwerty_number_row"),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    QwertyLayoutSpec.NUMBER_ROW.forEach { digit ->
+                        QwertyCharKey(
+                            keyId = "qwerty_num_$digit",
+                            registry = registry,
+                            label = digit.toString(),
+                            palette = palette,
+                            height = numRowH,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            onHaptic()
+                            controller.onQwertyDigitChar(digit)
+                        }
+                    }
+                }
+            }
 
-                ActionKey(
-                    keyId = "qwerty_numpad",
-                    registry = registry,
-                    label = "123",
-                    palette = palette,
-                    height = rowH,
+            if (!isSymbolMode) {
+                // Row 1 (q..p)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    QwertyLayoutSpec.LETTER_ROW_1.forEach { ch ->
+                        val display = if (upper && state.mode == KeyboardInputMode.QWERTY_ENGLISH) ch.uppercaseChar() else ch
+                        QwertyCharKey("qwerty_r1_$ch", registry, display.toString(), palette, rowH, Modifier.weight(1f)) {
+                            onHaptic()
+                            controller.onRomajiChar(display)
+                        }
+                    }
+                }
+                // Row 2 (a..l)
+                Row(
                     modifier = Modifier
-                        .weight(0.95f)
-                        .testTag("qwerty_numpad_button"),
-                    contentDesc = "Open number pad"
-                ) { onHaptic(); controller.toggleNumberPad() }
-
-                QwertyCharKey(
-                    keyId = "qwerty_comma",
-                    registry = registry,
-                    label = if (state.mode == KeyboardInputMode.QWERTY_ROMAJI) "、" else ",",
-                    palette = palette,
-                    height = rowH,
-                    modifier = Modifier.weight(0.85f)
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    onHaptic()
-                    if (state.mode == KeyboardInputMode.QWERTY_ROMAJI) controller.onRomajiChar(',')
-                    else controller.commitDirectText(",")
+                    QwertyLayoutSpec.LETTER_ROW_2.forEach { ch ->
+                        val display = if (upper && state.mode == KeyboardInputMode.QWERTY_ENGLISH) ch.uppercaseChar() else ch
+                        QwertyCharKey("qwerty_r2_$ch", registry, display.toString(), palette, rowH, Modifier.weight(1f)) {
+                            onHaptic()
+                            controller.onRomajiChar(display)
+                        }
+                    }
                 }
+                // Row 3 (Shift + z..m + , + . + Delete)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    ActionKey(
+                        keyId = "qwerty_shift",
+                        registry = registry,
+                        label = if (state.isCapsLock) "CAPS" else "⇧",
+                        palette = palette,
+                        height = rowH,
+                        modifier = Modifier.weight(1.15f),
+                        isAccent = state.isShift || state.isCapsLock,
+                        icon = Icons.Default.KeyboardCapslock,
+                        contentDesc = "Shift"
+                    ) { onHaptic(); controller.toggleShift() }
 
-                ActionKey(
-                    keyId = "qwerty_space",
-                    registry = registry,
-                    label = if (state.fullComposingDisplay.isNotEmpty()) "変換" else "Sumire",
-                    palette = palette,
-                    height = rowH,
-                    modifier = Modifier.weight(3.0f),
-                    isSpecial = false,
-                    contentDesc = "Space or convert"
-                ) { onHaptic(); controller.onSpaceOrConvert() }
+                    QwertyLayoutSpec.LETTER_ROW_3.forEach { ch ->
+                        val display = if (upper && state.mode == KeyboardInputMode.QWERTY_ENGLISH) ch.uppercaseChar() else ch
+                        QwertyCharKey("qwerty_r3_$ch", registry, display.toString(), palette, rowH, Modifier.weight(1f)) {
+                            onHaptic()
+                            controller.onRomajiChar(display)
+                        }
+                    }
 
-                QwertyCharKey(
-                    keyId = "qwerty_period",
-                    registry = registry,
-                    label = if (state.mode == KeyboardInputMode.QWERTY_ROMAJI) "。" else ".",
-                    palette = palette,
-                    height = rowH,
-                    modifier = Modifier.weight(0.85f)
+                    val commaOut = QwertyLayoutSpec.resolvePunctuationOutput(state.mode, subMode, ",")
+                    QwertyCharKey(
+                        keyId = "qwerty_comma",
+                        registry = registry,
+                        label = commaOut,
+                        palette = palette,
+                        height = rowH,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        onHaptic()
+                        if (state.mode == KeyboardInputMode.QWERTY_ROMAJI) {
+                            controller.onRomajiChar(',')
+                        } else {
+                            controller.onQwertySymbolChar(",")
+                        }
+                    }
+
+                    val periodOut = QwertyLayoutSpec.resolvePunctuationOutput(state.mode, subMode, ".")
+                    QwertyCharKey(
+                        keyId = "qwerty_period",
+                        registry = registry,
+                        label = periodOut,
+                        palette = palette,
+                        height = rowH,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        onHaptic()
+                        if (state.mode == KeyboardInputMode.QWERTY_ROMAJI) {
+                            controller.onRomajiChar('.')
+                        } else {
+                            controller.onQwertySymbolChar(".")
+                        }
+                    }
+
+                    DeleteActionKey(
+                        keyId = "qwerty_delete",
+                        registry = registry,
+                        hasComposingText = state.fullComposingDisplay.isNotEmpty(),
+                        settings = settings,
+                        palette = palette,
+                        height = rowH,
+                        modifier = Modifier.weight(1.25f),
+                        controller = controller,
+                        onNormalHaptic = onHaptic,
+                        onStageEntryHaptic = onStageEntryHaptic,
+                        onStrongHaptic = onStrongHaptic
+                    )
+                }
+            } else {
+                val symRows = QwertyLayoutSpec.symbolRowsFor(subMode)
+                val pageTag = if (subMode == QwertySubMode.SYMBOLS_PAGE_1) "p1" else "p2"
+                // Symbol Row 1 (10 keys)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("qwerty_symbol_grid"),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    onHaptic()
-                    if (state.mode == KeyboardInputMode.QWERTY_ROMAJI) controller.onRomajiChar('.')
-                    else controller.commitDirectText(".")
+                    symRows[0].forEachIndexed { colIdx, sym ->
+                        QwertyCharKey(
+                            keyId = "qwerty_sym_${pageTag}_0_$colIdx",
+                            registry = registry,
+                            label = sym,
+                            palette = palette,
+                            height = rowH,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            onHaptic()
+                            controller.onQwertySymbolChar(sym)
+                        }
+                    }
                 }
+                // Symbol Row 2 (9 keys)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    symRows[1].forEachIndexed { colIdx, sym ->
+                        QwertyCharKey(
+                            keyId = "qwerty_sym_${pageTag}_1_$colIdx",
+                            registry = registry,
+                            label = sym,
+                            palette = palette,
+                            height = rowH,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            onHaptic()
+                            controller.onQwertySymbolChar(sym)
+                        }
+                    }
+                }
+                // Symbol Row 3 (Page 1/2 toggle + 9 keys incl. , and . + Delete)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    val pageLabel = QwertyLayoutSpec.symbolPageBadge(subMode)
+                    ActionKey(
+                        keyId = "qwerty_sym_page_toggle",
+                        registry = registry,
+                        label = pageLabel,
+                        palette = palette,
+                        height = rowH,
+                        modifier = Modifier
+                            .weight(1.15f)
+                            .testTag("qwerty_symbol_page_button"),
+                        isAccent = subMode == QwertySubMode.SYMBOLS_PAGE_2,
+                        fontSize = 11.sp,
+                        contentDesc = "Switch symbol page ($pageLabel)"
+                    ) { onHaptic(); controller.toggleQwertySymbolPage() }
 
-                ActionKey(
-                    keyId = "qwerty_enter",
-                    registry = registry,
-                    label = "↵",
-                    palette = palette,
-                    height = rowH,
-                    modifier = Modifier.weight(1.45f),
-                    isAccent = true,
-                    icon = Icons.AutoMirrored.Filled.KeyboardReturn,
-                    contentDesc = "Enter"
-                ) { onHaptic(); controller.onEnter() }
+                    symRows[2].forEachIndexed { colIdx, sym ->
+                        QwertyCharKey(
+                            keyId = "qwerty_sym_${pageTag}_2_$colIdx",
+                            registry = registry,
+                            label = sym,
+                            palette = palette,
+                            height = rowH,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            onHaptic()
+                            controller.onQwertySymbolChar(sym)
+                        }
+                    }
+
+                    DeleteActionKey(
+                        keyId = "qwerty_sym_delete",
+                        registry = registry,
+                        hasComposingText = state.fullComposingDisplay.isNotEmpty(),
+                        settings = settings,
+                        palette = palette,
+                        height = rowH,
+                        modifier = Modifier.weight(1.25f),
+                        controller = controller,
+                        onNormalHaptic = onHaptic,
+                        onStageEntryHaptic = onStageEntryHaptic,
+                        onStrongHaptic = onStrongHaptic
+                    )
+                }
+            }
+
+            // Row 4 (Bottom Utility Row: Layout | Romaji/ABC | Space | Convert | Symbol | <- | -> | Enter)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                QwertyLayoutSpec.bottomUtilityRowKeys(
+                    currentMode = state.mode,
+                    enabledModes = state.enabledModes,
+                    abcOffRomajiBehavior = settings.qwertyAbcOffRomajiBehavior
+                ).forEach { keyKind ->
+                    when (keyKind) {
+                        QwertyBottomKeyKind.LAYOUT_SWITCH -> {
+                            val nextModeLabel = InputModeManager.modeSwitchLabel(state.mode, state.enabledModes)
+                            ActionKey(
+                                keyId = "qwerty_mode",
+                                registry = registry,
+                                label = nextModeLabel,
+                                palette = palette,
+                                height = rowH,
+                                modifier = Modifier
+                                    .weight(1.0f)
+                                    .testTag("qwerty_mode_button"),
+                                fontSize = if (nextModeLabel.length >= 4) 10.sp else 11.5.sp,
+                                contentDesc = "Switch mode to $nextModeLabel"
+                            ) { onHaptic(); controller.cycleMode() }
+                        }
+
+                        QwertyBottomKeyKind.ROMAJI_ABC_TOGGLE -> {
+                            val toggleLabel = QwertyLayoutSpec.romajiEnglishToggleLabel(
+                                currentMode = state.mode,
+                                enabledModes = state.enabledModes,
+                                abcOffRomajiBehavior = settings.qwertyAbcOffRomajiBehavior
+                            )
+                            ActionKey(
+                                keyId = "qwerty_romaji_abc",
+                                registry = registry,
+                                label = toggleLabel,
+                                palette = palette,
+                                height = rowH,
+                                modifier = Modifier
+                                    .weight(1.0f)
+                                    .testTag("qwerty_romaji_abc_button"),
+                                fontSize = if (toggleLabel.length >= 4) 10.sp else 11.5.sp,
+                                contentDesc = "Switch from ${state.mode.shortLabel} to $toggleLabel"
+                            ) { onHaptic(); controller.toggleQwertyRomajiEnglish() }
+                        }
+
+                        QwertyBottomKeyKind.SPACE -> {
+                            ActionKey(
+                                keyId = "qwerty_space",
+                                registry = registry,
+                                label = "空白",
+                                palette = palette,
+                                height = rowH,
+                                modifier = Modifier
+                                    .weight(1.35f)
+                                    .testTag("qwerty_space_button"),
+                                isSpecial = false,
+                                fontSize = 12.sp,
+                                contentDesc = "Space"
+                            ) { onHaptic(); controller.onQwertySpace() }
+                        }
+
+                        QwertyBottomKeyKind.CONVERT -> {
+                            val hasComposing = state.fullComposingDisplay.isNotEmpty()
+                            ActionKey(
+                                keyId = "qwerty_convert",
+                                registry = registry,
+                                label = "変換",
+                                palette = palette,
+                                height = rowH,
+                                modifier = Modifier
+                                    .weight(1.05f)
+                                    .testTag("qwerty_convert_button"),
+                                isAccent = hasComposing,
+                                fontSize = 12.sp,
+                                contentDesc = "Convert composing text"
+                            ) { onHaptic(); controller.onQwertyConvert() }
+                        }
+
+                        QwertyBottomKeyKind.SYMBOL_TOGGLE -> {
+                            val returnLabel = QwertyLayoutSpec.returnToLettersLabel(state.mode)
+                            ActionKey(
+                                keyId = "qwerty_symbol_toggle",
+                                registry = registry,
+                                label = if (isSymbolMode) returnLabel else "!#1",
+                                palette = palette,
+                                height = rowH,
+                                modifier = Modifier
+                                    .weight(1.0f)
+                                    .testTag("qwerty_symbol_toggle_button"),
+                                isAccent = isSymbolMode,
+                                fontSize = 11.5.sp,
+                                contentDesc = if (isSymbolMode) "Return to $returnLabel letters" else "Switch to QWERTY symbols"
+                            ) { onHaptic(); controller.toggleQwertySymbolMode() }
+                        }
+
+                        QwertyBottomKeyKind.CURSOR_LEFT -> {
+                            ActionKey(
+                                keyId = "qwerty_cursor_left",
+                                registry = registry,
+                                label = "←",
+                                palette = palette,
+                                height = rowH,
+                                modifier = Modifier
+                                    .weight(0.78f)
+                                    .testTag("qwerty_cursor_left_button"),
+                                icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                iconSize = 18.dp,
+                                contentDesc = "Move cursor left"
+                            ) { onHaptic(); controller.moveCursor(-1) }
+                        }
+
+                        QwertyBottomKeyKind.CURSOR_RIGHT -> {
+                            ActionKey(
+                                keyId = "qwerty_cursor_right",
+                                registry = registry,
+                                label = "→",
+                                palette = palette,
+                                height = rowH,
+                                modifier = Modifier
+                                    .weight(0.78f)
+                                    .testTag("qwerty_cursor_right_button"),
+                                icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                iconSize = 18.dp,
+                                contentDesc = "Move cursor right"
+                            ) { onHaptic(); controller.moveCursor(1) }
+                        }
+
+                        QwertyBottomKeyKind.ENTER -> {
+                            ActionKey(
+                                keyId = "qwerty_enter",
+                                registry = registry,
+                                label = "↵",
+                                palette = palette,
+                                height = rowH,
+                                modifier = Modifier
+                                    .weight(1.14f)
+                                    .testTag("qwerty_enter_button"),
+                                isAccent = true,
+                                icon = Icons.AutoMirrored.Filled.KeyboardReturn,
+                                contentDesc = "Enter"
+                            ) { onHaptic(); controller.onEnter() }
+                        }
+                    }
+                }
             }
         }
     }
@@ -2145,6 +2376,8 @@ private fun ActionKey(
     isAccent: Boolean = false,
     icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
     contentDesc: String,
+    fontSize: androidx.compose.ui.unit.TextUnit = 13.sp,
+    iconSize: androidx.compose.ui.unit.Dp = 20.dp,
     onClick: () -> Unit
 ) {
     var pressCount by remember(keyId) { mutableIntStateOf(0) }
@@ -2188,15 +2421,19 @@ private fun ActionKey(
                 imageVector = icon,
                 contentDescription = contentDesc,
                 tint = fg,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(iconSize)
             )
         } else {
             Text(
                 text = label,
-                fontSize = 13.sp,
+                fontSize = fontSize,
                 fontWeight = FontWeight.Medium,
                 color = fg,
-                textAlign = TextAlign.Center
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 2.dp)
             )
         }
     }
@@ -2564,7 +2801,7 @@ private fun KeyboardUtilityDrawer(
 
         Spacer(modifier = Modifier.height(4.dp))
 
-        // 4. Bottom Persistent Footer Bar: Return to Keyboard / Backspace / Enter
+        // 4. Bottom Persistent Footer Bar: Return to Keyboard (Left) / Hint / Backspace / Enter (Right)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2572,26 +2809,12 @@ private fun KeyboardUtilityDrawer(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text(
-                text = when {
-                    state.activeDrawerTab == DrawerTab.RECENT && isEditingRecent -> "削除する項目をタップ"
-                    state.activeDrawerTab == DrawerTab.RECENT -> "長押しで1件削除・連続入力可"
-                    else -> "タップで連続入力"
-                },
-                fontSize = 11.sp,
-                color = palette.subText,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 4.dp)
-            )
-
             Surface(
                 color = palette.specialKeyBg,
                 shape = RoundedCornerShape(8.dp),
                 border = androidx.compose.foundation.BorderStroke(0.8.dp, palette.border),
                 modifier = Modifier
+                    .widthIn(min = 56.dp)
                     .height(34.dp)
                     .clickable { onClose() }
                     .testTag("drawer_return_keyboard_button")
@@ -2616,6 +2839,21 @@ private fun KeyboardUtilityDrawer(
                     )
                 }
             }
+
+            Text(
+                text = when {
+                    state.activeDrawerTab == DrawerTab.RECENT && isEditingRecent -> "削除する項目をタップ"
+                    state.activeDrawerTab == DrawerTab.RECENT -> "長押しで1件削除・連続入力可"
+                    else -> "タップで連続入力"
+                },
+                fontSize = 11.sp,
+                color = palette.subText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 2.dp)
+            )
 
             Surface(
                 color = palette.specialKeyBg,

@@ -1,7 +1,9 @@
 package com.kazumaproject.markdownhelperkeyboard.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,12 +24,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilterChip
@@ -34,30 +40,42 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kazumaproject.markdownhelperkeyboard.BuildConfig
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.mode.InputModeManager
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.qwerty.QwertyAbcOffRomajiBehavior
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.theme.CustomThemeColorSlot
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.theme.CustomThemePaletteBuilder
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.theme.CustomThemeProfile
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.KeyboardInputMode
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.SumireThemePreset
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.TenKeyInputStyle
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.TenKeyLeftKeyAction
 import com.kazumaproject.markdownhelperkeyboard.ui.SumireViewModel
+import com.kazumaproject.markdownhelperkeyboard.ui.theme.KeyboardSkinPalette
 import com.kazumaproject.markdownhelperkeyboard.ui.theme.SumireMonoFont
 import com.kazumaproject.markdownhelperkeyboard.ui.theme.paletteForPreset
 import kotlin.math.roundToInt
@@ -70,6 +88,7 @@ fun SettingsScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val systemDark = isSystemInDarkTheme()
     var showLicensesDialog by remember { mutableStateOf(false) }
+    var editingColorSlot by remember { mutableStateOf<CustomThemeColorSlot?>(null) }
 
     Column(
         modifier = modifier
@@ -102,7 +121,7 @@ fun SettingsScreen(
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SumireThemePreset.entries.forEach { preset ->
-                        val palette = paletteForPreset(preset, systemDark)
+                        val palette = paletteForPreset(preset, systemDark, settings.customThemeProfile)
                         val selected = settings.themePreset == preset
                         Surface(
                             color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
@@ -121,10 +140,11 @@ fun SettingsScreen(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                val dotBorder = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
                                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Box(Modifier.size(18.dp).clip(CircleShape).background(palette.background))
-                                    Box(Modifier.size(18.dp).clip(CircleShape).background(palette.keyBg))
-                                    Box(Modifier.size(18.dp).clip(CircleShape).background(palette.accentBg))
+                                    Box(Modifier.size(18.dp).clip(CircleShape).background(palette.background).border(1.dp, dotBorder, CircleShape))
+                                    Box(Modifier.size(18.dp).clip(CircleShape).background(palette.keyBg).border(1.dp, dotBorder, CircleShape))
+                                    Box(Modifier.size(18.dp).clip(CircleShape).background(palette.accentBg).border(1.dp, dotBorder, CircleShape))
                                 }
                                 Spacer(Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
@@ -145,6 +165,19 @@ fun SettingsScreen(
                             }
                         }
                     }
+                }
+
+                AnimatedVisibility(visible = settings.themePreset == SumireThemePreset.CUSTOM) {
+                    CustomThemeProfileEditor(
+                        profile = settings.customThemeProfile,
+                        palette = paletteForPreset(
+                            preset = SumireThemePreset.CUSTOM,
+                            isSystemDark = systemDark,
+                            customProfile = settings.customThemeProfile
+                        ),
+                        onEditSlot = { slot -> editingColorSlot = slot },
+                        onReset = { viewModel.resetCustomThemeProfile() }
+                    )
                 }
             }
         }
@@ -270,6 +303,39 @@ fun SettingsScreen(
                         "「123」タップで即座に数字専用キーボードへ切り替え、1タップで元の配列へ戻れます"
                     } else {
                         "従来通り「かな」キーから入力モードを循環切り替えします"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Text("ABC配列の切替ボタン（ローマ字オフ時）", style = MaterialTheme.typography.bodyMedium)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    QwertyAbcOffRomajiBehavior.entries.forEach { behavior ->
+                        FilterChip(
+                            selected = settings.qwertyAbcOffRomajiBehavior == behavior,
+                            onClick = { viewModel.setQwertyAbcOffRomajiBehavior(behavior) },
+                            label = { Text(behavior.label) },
+                            modifier = Modifier.testTag("qwerty_abc_off_romaji_${behavior.name}")
+                        )
+                    }
+                }
+                Text(
+                    text = when (settings.qwertyAbcOffRomajiBehavior) {
+                        QwertyAbcOffRomajiBehavior.HIDE ->
+                            "使用する入力モードでローマ字がオフのとき、ABC上の切替ボタンを非表示にします"
+                        QwertyAbcOffRomajiBehavior.ALLOW_ROMAJI ->
+                            "ローマ字が通常循環オフでも、ABC上の「ローマ」ボタンからローマ字入力へ切り替えられます"
+                        QwertyAbcOffRomajiBehavior.SWITCH_TO_KANA ->
+                            "ローマ字がオフのとき、ABC上のボタンから「かな」（または有効な別配列）へ1タップで戻れます"
+                    } + if (KeyboardInputMode.QWERTY_ROMAJI in settings.enabledModes) {
+                        "（※現在はローマ字がオンのため「ローマ ↔ ABC」で動作中）"
+                    } else {
+                        ""
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -506,6 +572,14 @@ fun SettingsScreen(
                 )
                 HorizontalDivider()
                 SettingSwitchRow(
+                    title = "QWERTY 数字行を表示",
+                    subtitle = "ローマ字・ABC 配列の上部に 1〜0 の数字キー行を常時表示",
+                    checked = settings.showQwertyNumberRow,
+                    testTag = "switch_qwerty_number_row",
+                    onCheckedChange = { viewModel.setBoolSetting("qwerty_number_row", it) }
+                )
+                HorizontalDivider()
+                SettingSwitchRow(
                     title = "数字キーボードの全角数字出力",
                     subtitle = "ON で ０〜９ を全角出力（キーボード上の「半角/全角」でも切替可）",
                     checked = settings.numberPadFullWidthDigits,
@@ -600,6 +674,347 @@ fun SettingsScreen(
             confirmButton = {
                 TextButton(onClick = { showLicensesDialog = false }) { Text("閉じる") }
             }
+        )
+    }
+
+    val activeSlot = editingColorSlot
+    if (activeSlot != null) {
+        CustomColorPickerDialog(
+            slot = activeSlot,
+            initialArgb = settings.customThemeProfile.colorFor(activeSlot),
+            onDismiss = { editingColorSlot = null },
+            onApply = { argb ->
+                viewModel.setCustomThemeColor(activeSlot, argb)
+                editingColorSlot = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun CustomThemeProfileEditor(
+    profile: CustomThemeProfile,
+    palette: KeyboardSkinPalette,
+    onEditSlot: (CustomThemeColorSlot) -> Unit,
+    onReset: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        HorizontalDivider()
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "ユーザープロファイル（3色設定）",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(
+                onClick = onReset,
+                modifier = Modifier.testTag("custom_theme_reset_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.RestartAlt,
+                    contentDescription = "Reset custom theme colors",
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(4.dp))
+                Text("初期化")
+            }
+        }
+
+        // Live miniature keyboard preview
+        Surface(
+            color = palette.background,
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, palette.border),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("custom_theme_mini_preview")
+        ) {
+            Column(
+                modifier = Modifier.padding(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(palette.candidateBarBg)
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(color = palette.accentBg, shape = RoundedCornerShape(6.dp)) {
+                        Text(
+                            text = "変換候補",
+                            color = palette.accentText,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                    Surface(color = palette.keyBg, shape = RoundedCornerShape(6.dp)) {
+                        Text(
+                            text = "プレビュー",
+                            color = palette.keyText,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Surface(
+                        color = palette.specialKeyBg,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.weight(0.9f).height(34.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text("ABC", color = palette.keyText, fontSize = 11.sp)
+                        }
+                    }
+                    listOf("あ", "か", "さ").forEach { kana ->
+                        Surface(
+                            color = palette.keyBg,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.weight(1f).height(34.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(kana, color = palette.keyText, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            }
+                        }
+                    }
+                    Surface(
+                        color = palette.accentBg,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.weight(1f).height(34.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text("確定", color = palette.accentText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+        }
+
+        CustomThemeColorSlot.entries.forEach { slot ->
+            val argb = profile.colorFor(slot)
+            val hex = CustomThemePaletteBuilder.formatHexColor(argb)
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .clickable { onEditSlot(slot) }
+                    .testTag("custom_color_slot_${slot.name}")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(Color(argb))
+                            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f), CircleShape)
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(slot.label, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                        Text(
+                            text = slot.description,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Text(
+                        text = hex,
+                        fontFamily = SumireMonoFont,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "変更",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CustomColorPickerDialog(
+    slot: CustomThemeColorSlot,
+    initialArgb: Int,
+    onDismiss: () -> Unit,
+    onApply: (Int) -> Unit
+) {
+    var selectedArgb by remember(slot, initialArgb) {
+        mutableIntStateOf(CustomThemePaletteBuilder.opaqueArgb(initialArgb))
+    }
+    var hexInput by remember(slot, initialArgb) {
+        mutableStateOf(CustomThemePaletteBuilder.formatHexColor(initialArgb))
+    }
+
+    val r = CustomThemePaletteBuilder.red(selectedArgb)
+    val g = CustomThemePaletteBuilder.green(selectedArgb)
+    val b = CustomThemePaletteBuilder.blue(selectedArgb)
+    val previewInk = Color(CustomThemePaletteBuilder.bestInkOn(selectedArgb))
+
+    fun applyFromSliders(newR: Int, newG: Int, newB: Int) {
+        val updated = CustomThemePaletteBuilder.fromRgb(newR, newG, newB)
+        selectedArgb = updated
+        hexInput = CustomThemePaletteBuilder.formatHexColor(updated)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("custom_color_picker_dialog"),
+        title = { Text("${slot.label}を選択") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(selectedArgb))
+                            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f), RoundedCornerShape(12.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Aa", color = previewInk, fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedTextField(
+                        value = hexInput,
+                        onValueChange = { raw ->
+                            hexInput = raw
+                            CustomThemePaletteBuilder.parseHexColor(raw)?.let { parsed ->
+                                selectedArgb = parsed
+                            }
+                        },
+                        label = { Text("HEX (#RRGGBB)") },
+                        singleLine = true,
+                        isError = CustomThemePaletteBuilder.parseHexColor(hexInput) == null,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("custom_color_hex_input")
+                    )
+                }
+
+                Text("プリセットカラー", style = MaterialTheme.typography.labelLarge)
+                CustomThemePaletteBuilder.CURATED_SWATCHES.chunked(4).forEach { rowSwatches ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        rowSwatches.forEach { swatchArgb ->
+                            val isChosen = swatchArgb == selectedArgb
+                            val swatchLabel = CustomThemePaletteBuilder.formatHexColor(swatchArgb)
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        selectedArgb = swatchArgb
+                                        hexInput = swatchLabel
+                                    }
+                                    .semantics { contentDescription = "Color $swatchLabel" },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(swatchArgb))
+                                        .border(
+                                            width = if (isChosen) 2.5.dp else 1.dp,
+                                            color = if (isChosen) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
+                                            shape = CircleShape
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (isChosen) {
+                                        Icon(
+                                            imageVector = Icons.Default.Check,
+                                            contentDescription = null,
+                                            tint = Color(CustomThemePaletteBuilder.bestInkOn(swatchArgb)),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                RgbChannelSlider("R (赤)", r, Color(0xFFE53935)) { applyFromSliders(it, g, b) }
+                RgbChannelSlider("G (緑)", g, Color(0xFF43A047)) { applyFromSliders(r, it, b) }
+                RgbChannelSlider("B (青)", b, Color(0xFF1E88E5)) { applyFromSliders(r, g, it) }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("キャンセル") }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onApply(selectedArgb) },
+                modifier = Modifier.testTag("custom_color_apply_button")
+            ) {
+                Text("適用")
+            }
+        }
+    )
+}
+
+@Composable
+private fun RgbChannelSlider(
+    label: String,
+    value: Int,
+    trackColor: Color,
+    onValueChange: (Int) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(label, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                text = value.toString(),
+                fontFamily = SumireMonoFont,
+                style = MaterialTheme.typography.bodyMedium
+            )
+        }
+        Slider(
+            value = value.toFloat(),
+            onValueChange = { onValueChange(it.roundToInt()) },
+            valueRange = 0f..255f,
+            colors = SliderDefaults.colors(
+                thumbColor = trackColor,
+                activeTrackColor = trackColor
+            )
         )
     }
 }

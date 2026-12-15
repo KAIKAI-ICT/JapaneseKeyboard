@@ -15,6 +15,8 @@ import com.kazumaproject.markdownhelperkeyboard.candidate_order.model.CandidateO
 import com.kazumaproject.markdownhelperkeyboard.candidate_order.model.SavedCandidateOrderGroup
 import com.kazumaproject.markdownhelperkeyboard.clipboard_history.database.ClipboardHistoryItem
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.delete.EditorTextConnection
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.qwerty.QwertyAbcOffRomajiBehavior
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.theme.CustomThemeColorSlot
 import com.kazumaproject.markdownhelperkeyboard.data.db.CustomKeySpec
 import com.kazumaproject.markdownhelperkeyboard.data.db.CustomKeyboardEntity
 import com.kazumaproject.markdownhelperkeyboard.data.db.LearnedWordEntity
@@ -469,10 +471,15 @@ class SumireViewModel(
 
     // --- Settings ---
     fun setThemePreset(preset: SumireThemePreset) = viewModelScope.launch { preferences.updateTheme(preset) }
+    fun setCustomThemeColor(slot: CustomThemeColorSlot, argb: Int) =
+        viewModelScope.launch { preferences.updateCustomThemeColor(slot, argb) }
+    fun resetCustomThemeProfile() = viewModelScope.launch { preferences.resetCustomThemeProfile() }
     fun setDefaultMode(mode: KeyboardInputMode) = viewModelScope.launch { preferences.updateDefaultMode(mode) }
     fun setModeEnabled(mode: KeyboardInputMode, enabled: Boolean) = viewModelScope.launch { preferences.updateModeEnabled(mode, enabled) }
     fun setTenKeyInputStyle(style: TenKeyInputStyle) = viewModelScope.launch { preferences.updateTenKeyInputStyle(style) }
     fun setTenKeyLeftKeyAction(action: TenKeyLeftKeyAction) = viewModelScope.launch { preferences.updateTenKeyLeftKeyAction(action) }
+    fun setQwertyAbcOffRomajiBehavior(behavior: QwertyAbcOffRomajiBehavior) =
+        viewModelScope.launch { preferences.updateQwertyAbcOffRomajiBehavior(behavior) }
     fun setKeyHeight(heightDp: Float) = viewModelScope.launch { preferences.updateKeyHeight(heightDp) }
     fun setFlickSensitivity(sensDp: Float) = viewModelScope.launch { preferences.updateFlickSensitivity(sensDp) }
     fun setTouchOffsetXDp(offsetDp: Float) = viewModelScope.launch { preferences.updateTouchOffsetXDp(offsetDp) }

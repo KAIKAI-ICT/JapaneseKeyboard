@@ -45,6 +45,8 @@
 | **M5** 絵文字・顔文字・記号ドロワー＋最近履歴 | `custom_extensions/symbol/SymbolCatalog.kt` (`SymbolCatalog`, `SymbolCategory`, `SymbolGenre`)<br>`custom_extensions/symbol/RecentSymbolHistoryManager.kt` (`RecentSymbolHistoryManager`, `RecentSymbolEntry`) | `custom_extensions/symbol/SymbolCatalogTest.kt`<br>`custom_extensions/symbol/RecentSymbolHistoryManagerTest.kt` | `最近 / 絵文字 / 顔文字 / 記号 / クリップボード / Markdown` タブとジャンル定義、最大件数・重複排除付き履歴管理（DataStore 永続化）。 |
 | **M6** 数字専用キーボード＋テンキー整理 | `custom_extensions/numpad/NumberPadSpec.kt` (`NumberPadLayout`, `NumberPadKeySpec`)<br>`custom_extensions/numpad/NumberPadCoordinator.kt` (`NumberPadCoordinator`, `NumberPadState`) | `custom_extensions/numpad/NumberPadCoordinatorTest.kt` | 配列モードとは独立した `isNumberPadActive` によるワンタップ往復、半角/全角切替、補助記号フリック、`TenKeyLeftKeyAction`（既定 `123` / `かな`）、`EditorInfo` 自動切替。 |
 | **M7** 入力モード有効/無効・循環制御 | `custom_extensions/mode/InputModeManager.kt` (`InputModeManager`) | `custom_extensions/mode/InputModeManagerTest.kt` | 有効モードのみへの `cycleMode()` 循環、無効モードへの切替ガード、全モード無効化を防ぐ最低 1 モード保護およびフォールバック解決。 |
+| **カスタムテーマ** 3色ユーザープロファイル | `custom_extensions/theme/CustomThemeColorProfile.kt` (`CustomThemeProfile`, `CustomThemeColorSlot`, `CustomThemePaletteBuilder`) | `custom_extensions/theme/CustomThemeColorProfileTest.kt` | 背景色・キー色・アクセント色の 3 色ユーザープロファイル管理、HEX 解析、コントラスト安全性を保った `KeyboardSkinPalette` 導出。 |
+| **QWERTY 数字・記号レイヤー** | `custom_extensions/qwerty/QwertyLayoutSpec.kt` (`QwertyLayoutSpec`, `QwertySubMode`) | `custom_extensions/qwerty/QwertyLayoutSpecTest.kt` | QWERTY 上部の `1〜0` 数字行およびメール・パスワード入力向け 2 ページ記号配列・切替制御。 |
 
 ---
 

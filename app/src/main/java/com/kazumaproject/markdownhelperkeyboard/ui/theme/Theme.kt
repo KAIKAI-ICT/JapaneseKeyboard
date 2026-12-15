@@ -20,6 +20,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.theme.CustomThemePaletteBuilder
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.theme.CustomThemeProfile
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.SumireThemePreset
 
 val SumireDisplayFont = FontFamily(Font(R.font.plus_jakarta_sans, FontWeight.Normal))
@@ -155,7 +157,11 @@ data class KeyboardSkinPalette(
     val border: Color
 )
 
-fun paletteForPreset(preset: SumireThemePreset, isSystemDark: Boolean): KeyboardSkinPalette = when (preset) {
+fun paletteForPreset(
+    preset: SumireThemePreset,
+    isSystemDark: Boolean,
+    customProfile: CustomThemeProfile = CustomThemeProfile.DEFAULT
+): KeyboardSkinPalette = when (preset) {
     SumireThemePreset.SUMIRE_VIOLET -> if (isSystemDark) {
         KeyboardSkinPalette(
             background = Color(0xFF17132A),
@@ -243,4 +249,21 @@ fun paletteForPreset(preset: SumireThemePreset, isSystemDark: Boolean): Keyboard
         popupText = Color.Black,
         border = Color(0xFF666666)
     )
+    SumireThemePreset.CUSTOM -> {
+        val derived = CustomThemePaletteBuilder.deriveKeyboardColors(customProfile)
+        KeyboardSkinPalette(
+            background = Color(derived.backgroundArgb),
+            candidateBarBg = Color(derived.candidateBarBgArgb),
+            keyBg = Color(derived.keyBgArgb),
+            keyPressedBg = Color(derived.keyPressedBgArgb),
+            specialKeyBg = Color(derived.specialKeyBgArgb),
+            accentBg = Color(derived.accentBgArgb),
+            keyText = Color(derived.keyTextArgb),
+            subText = Color(derived.subTextArgb),
+            accentText = Color(derived.accentTextArgb),
+            popupBg = Color(derived.popupBgArgb),
+            popupText = Color(derived.popupTextArgb),
+            border = Color(derived.borderArgb)
+        )
+    }
 }
