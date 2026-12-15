@@ -17,7 +17,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       UPSTREAM_REPO: KazumaProject/JapaneseKeyboard
     steps:
-      - name: Fetch latest upstream release metadata
+      - name: Fetch latest release, compare diff, and classify changes
         id: upstream
         run: |
           python3 - <<'PY'
@@ -25,21 +25,27 @@ jobs:
           import os
           import sys
           import urllib.error
+          import urllib.parse
           import urllib.request
 
           repo = os.environ["UPSTREAM_REPO"]
-          url = f"https://api.github.com/repos/{repo}/releases/latest"
-          req = urllib.request.Request(
-              url,
-              headers={
-                  "Accept": "application/vnd.github+json",
-                  "User-Agent": "sumire-upstream-release-watcher",
-                  "X-GitHub-Api-Version": "2022-11-28",
-              },
-          )
-          try:
+          headers = {
+              "Accept": "application/vnd.github+json",
+              "User-Agent": "sumire-upstream-release-watcher",
+              "X-GitHub-Api-Version": "2022-11-28",
+          }
+          # Use workflow token if present to reduce public API rate-limit issues
+          gh_token = os.environ.get("GH_TOKEN", "").strip()
+          if gh_token:
+              headers["Authorization"] = f"Bearer {gh_token}"
+
+          def fetch_json(url: str):
+              req = urllib.request.Request(url, headers=headers)
               with urllib.request.urlopen(req, timeout=30) as resp:
-                  data = json.load(resp)
+                  return json.load(resp)
+
+          try:
+              latest = fetch_json(f"https://api.github.com/repos/{repo}/releases/latest")
           except urllib.error.HTTPError as exc:
               if exc.code == 404:
                   print("No published release found upstream.", file=sys.stderr)
@@ -48,10 +54,11 @@ jobs:
                   sys.exit(0)
               raise
 
-          tag_name = (data.get("tag_name") or "").strip()
-          html_url = (data.get("html_url") or "").strip()
-          release_name = (data.get("name") or tag_name).strip()
-          published_at = (data.get("published_at") or "").strip()
+          tag_name = (latest.get("tag_name") or "").strip()
+          html_url = (latest.get("html_url") or "").strip()
+          release_name = (latest.get("name") or tag_name).strip()
+          published_at = (latest.get("published_at") or "").strip()
+          release_body = (latest.get("body") or "").strip()
 
           if not tag_name or not html_url:
               print("Upstream release payload missing tag_name or html_url.", file=sys.stderr)
@@ -59,15 +66,157 @@ jobs:
                   out.write("found=false\n")
               sys.exit(0)
 
+          # Resolve previous non-draft, non-prerelease tag (fallback to tags API)
+          prev_tag = ""
+          try:
+              releases = fetch_json(f"https://api.github.com/repos/{repo}/releases?per_page=20")
+              passed_latest = False
+              for rel in releases:
+                  if rel.get("draft") or rel.get("prerelease"):
+                      continue
+                  t = (rel.get("tag_name") or "").strip()
+                  if not t:
+                      continue
+                  if t == tag_name:
+                      passed_latest = True
+                      continue
+                  if passed_latest or not prev_tag:
+                      prev_tag = t
+                      if passed_latest:
+                          break
+          except Exception as exc:
+              print(f"Failed to list releases for previous tag lookup: {exc}", file=sys.stderr)
+
+          if not prev_tag:
+              try:
+                  tags = fetch_json(f"https://api.github.com/repos/{repo}/tags?per_page=20")
+                  tag_names = [(t.get("name") or "").strip() for t in tags if (t.get("name") or "").strip()]
+                  if tag_name in tag_names:
+                      idx = tag_names.index(tag_name)
+                      if idx + 1 < len(tag_names):
+                          prev_tag = tag_names[idx + 1]
+                  elif len(tag_names) >= 2:
+                      prev_tag = tag_names[1]
+              except Exception as exc:
+                  print(f"Failed to list tags for previous tag lookup: {exc}", file=sys.stderr)
+
+          # Fetch Compare API diff against previous tag
+          compare_ok = False
+          compare_url = ""
+          total_commits = 0
+          changed_files = []
+          if prev_tag:
+              q_prev = urllib.parse.quote(prev_tag, safe="")
+              q_curr = urllib.parse.quote(tag_name, safe="")
+              try:
+                  cmp_data = fetch_json(
+                      f"https://api.github.com/repos/{repo}/compare/{q_prev}...{q_curr}"
+                  )
+                  compare_ok = True
+                  compare_url = (cmp_data.get("html_url") or "").strip()
+                  total_commits = int(cmp_data.get("total_commits") or 0)
+                  for f in cmp_data.get("files") or []:
+                      fn = (f.get("filename") or "").strip()
+                      if fn:
+                          changed_files.append(
+                              {
+                                  "filename": fn,
+                                  "status": (f.get("status") or "modified").strip(),
+                                  "changes": int(f.get("changes") or 0),
+                              }
+                          )
+              except Exception as exc:
+                  print(f"Compare API failed for {prev_tag}...{tag_name}: {exc}", file=sys.stderr)
+
+          def is_asset(path: str) -> bool:
+              p = path.lower()
+              return p.startswith("assets/") or "/assets/" in p
+
+          def is_ndk_or_cpp(path: str) -> bool:
+              p = path.lower()
+              return (
+                  p.startswith("zenz/")
+                  or "/zenz/" in p
+                  or p.startswith("cpp/")
+                  or "/cpp/" in p
+                  or p == "cmakelists.txt"
+                  or p.endswith("/cmakelists.txt")
+              )
+
+          def is_xml(path: str) -> bool:
+              return path.lower().endswith(".xml")
+
+          def is_kotlin(path: str) -> bool:
+              return path.lower().endswith(".kt")
+
+          asset_files = [f for f in changed_files if is_asset(f["filename"])]
+          ndk_cpp_files = [f for f in changed_files if is_ndk_or_cpp(f["filename"])]
+          xml_files = [f for f in changed_files if is_xml(f["filename"])]
+          kotlin_files = [f for f in changed_files if is_kotlin(f["filename"])]
+          other_files = [
+              f for f in changed_files
+              if not (
+                  is_asset(f["filename"])
+                  or is_ndk_or_cpp(f["filename"])
+                  or is_xml(f["filename"])
+                  or is_kotlin(f["filename"])
+              )
+          ]
+
+          if not compare_ok:
+              classification = "【要確認】差分未取得（リリースノートを確認）"
+              classification_reason = "前回タグとの Compare API 差分を取得できなかったため、リリースノートを手動確認してください。"
+          elif not changed_files:
+              classification = "【スキップ候補】対象外領域のみ"
+              classification_reason = "比較対象ファイル差分が 0 件でした。"
+          elif asset_files:
+              classification = "【要確認】辞書・アセット更新"
+              classification_reason = f"`assets/` 配下の更新が {len(asset_files)} 件含まれています。"
+              if kotlin_files:
+                  classification_reason += f"（あわせて Kotlin ファイル変更 {len(kotlin_files)} 件あり）"
+          elif all(is_ndk_or_cpp(f["filename"]) or is_xml(f["filename"]) for f in changed_files):
+              classification = "【スキップ候補】対象外領域のみ"
+              classification_reason = (
+                  f"変更ファイル {len(changed_files)} 件がすべて NDK/C++ (`zenz/`, `cpp/`, `CMakeLists.txt`) "
+                  "または XML 専用変更のみで構成されています。"
+              )
+          elif kotlin_files:
+              classification = "【検討】操作・UI 変更あり"
+              classification_reason = f"Kotlin ソースの変更が {len(kotlin_files)} 件含まれています。"
+          else:
+              classification = "【要確認】その他ファイル変更あり"
+              classification_reason = f"ビルド設定・ドキュメント等の変更が {len(other_files)} 件含まれています。"
+
           issue_title = f"[Upstream Release] {tag_name}"
           meta_path = os.path.join(os.environ["RUNNER_TEMP"], "upstream_release.json")
           with open(meta_path, "w", encoding="utf-8") as f:
               json.dump(
                   {
                       "tag_name": tag_name,
+                      "prev_tag": prev_tag,
                       "release_name": release_name,
                       "html_url": html_url,
                       "published_at": published_at,
+                      "release_body": release_body,
+                      "compare_ok": compare_ok,
+                      "compare_url": compare_url,
+                      "total_commits": total_commits,
+                      "changed_files": changed_files,
+                      "counts": {
+                          "total": len(changed_files),
+                          "assets": len(asset_files),
+                          "kotlin": len(kotlin_files),
+                          "ndk_cpp": len(ndk_cpp_files),
+                          "xml": len(xml_files),
+                          "other": len(other_files),
+                      },
+                      "asset_paths": [x["filename"] for x in asset_files],
+                      "kotlin_paths": [x["filename"] for x in kotlin_files],
+                      "ndk_cpp_paths": [x["filename"] for x in ndk_cpp_files],
+                      "xml_paths": [x["filename"] for x in xml_files],
+                      "other_paths": [x["filename"] for x in other_files],
+                      "classification": classification,
+                      "classification_reason": classification_reason,
                       "issue_title": issue_title,
                   },
                   f,
@@ -81,6 +230,7 @@ jobs:
           PY
 
       - name: Check for existing notification issue and create if new
+        id: issue
         if: steps.upstream.outputs.found == 'true'
         env:
           TARGET_REPO: ${{ github.repository }}
@@ -89,6 +239,7 @@ jobs:
           python3 - <<'PY'
           import json
           import os
+          import re
           import subprocess
           import tempfile
 
@@ -113,15 +264,127 @@ jobs:
           for item in existing:
               if item.get("title") == issue_title:
                   print(f"Issue already exists for {tag_name}: {item.get('url')}")
+                  with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+                      out.write("created=false\n")
                   raise SystemExit(0)
 
+          counts = meta["counts"]
+          prev_tag = meta["prev_tag"] or "（取得不可）"
+          compare_line = (
+              f"- **差分比較**: [{meta['prev_tag']}...{tag_name}]({meta['compare_url']}) "
+              f"（コミット数: {meta['total_commits']} / 変更ファイル数: {counts['total']}）"
+              if meta["compare_ok"] and meta["compare_url"]
+              else f"- **差分比較**: 取得できませんでした（前回タグ候補: `{prev_tag}`）"
+          )
+
+          def format_path_preview(label: str, paths: list[str], limit: int = 12) -> list[str]:
+              if not paths:
+                  return []
+              lines = [f"- **{label} ({len(paths)}件)**"]
+              for p in paths[:limit]:
+                  lines.append(f"  - `{p}`")
+              if len(paths) > limit:
+                  lines.append(f"  - ...ほか {len(paths) - limit} 件")
+              return lines
+
+          diff_preview_lines = []
+          diff_preview_lines.extend(format_path_preview("assets/ 更新", meta["asset_paths"]))
+          diff_preview_lines.extend(format_path_preview("Kotlin 変更", meta["kotlin_paths"]))
+          diff_preview_lines.extend(format_path_preview("NDK / C++ (`zenz/`, `cpp/`, `CMakeLists.txt`)", meta["ndk_cpp_paths"], limit=8))
+          diff_preview_lines.extend(format_path_preview("XML 変更", meta["xml_paths"], limit=8))
+          diff_preview_lines.extend(format_path_preview("その他変更", meta["other_paths"], limit=8))
+          if not diff_preview_lines:
+              diff_preview_lines = ["- 変更ファイルの一覧はありません。"]
+
+          release_notes_raw = meta["release_body"] or "（リリースノート本文なし）"
+          release_notes_trimmed = release_notes_raw[:4000]
+          if len(release_notes_raw) > 4000:
+              release_notes_trimmed += "\n...（長文のため省略。全量はリリース URL を参照）"
+          # Prevent accidental fence breakage inside markdown blocks
+          release_notes_safe = release_notes_trimmed.replace("~~~~", "~~~ ~")
+
+          ai_prompt_lines = [
+              "あなたは Android (Kotlin / Jetpack Compose) 日本語 IME アプリ「Sumire」の保守エンジニアです。",
+              "以下の前提と上流リリース情報を読み、Sumire へ移植すべき項目とスキップすべき項目を仕分けし、移植が必要な場合の実装方針を提案してください。",
+              "",
+              "## Sumire の前提 (ARCHITECTURE.md)",
+              "- 単一モジュール `:app` ＋ Jetpack Compose 構成（XML View 構成ではない）",
+              "- ネットワーク権限ゼロ（`VIBRATE` のみ、`INTERNET` 追加禁止）",
+              "- 変換精度コア（LOUDS 辞書・ConnectionMatrix・N-gram・通常変換順位）は非改変",
+              "- 第三者商標は UI・設定・識別子に使用しない",
+              "- 上流 (`KazumaProject/JapaneseKeyboard`) からの `git merge` は禁止（必要なものだけ手動・個別移植）",
+              "- 新規ロジックは `custom_extensions/<feature>/` へ純粋 Kotlin として分離し、`app/src/test/` に JUnit 4 テストを追加する",
+              "- `IMEService` とアプリ内サンドボックス (`SumireViewModel`) の双方で共通動作させる",
+              "",
+              "## 上流リリース情報",
+              f"- リポジトリ: {upstream_repo}",
+              f"- タグ: {tag_name} (前回タグ: {prev_tag})",
+              f"- リリース名: {meta['release_name']}",
+              f"- URL: {meta['html_url']}",
+              f"- 自動分類: {meta['classification']} ({meta['classification_reason']})",
+              f"- 変更ファイル内訳: assets={counts['assets']}, Kotlin={counts['kotlin']}, NDK/C++={counts['ndk_cpp']}, XML={counts['xml']}, その他={counts['other']}",
+              "",
+              "## 変更ファイル概要",
+          ]
+          ai_prompt_lines.extend(diff_preview_lines)
+          ai_prompt_lines.extend([
+              "",
+              "## 上流リリースノート",
+              release_notes_safe,
+              "",
+              "## 依頼事項",
+              "1. 「辞書・アセット更新」「取り込むべき入力 UX / 不具合修正」「スキップすべき対象外変更（XML View / NDK 等）」に分類してください。",
+              "2. 移植推奨項目がある場合、`custom_extensions/` 配下への分離設計と JUnit 4 テスト方針を簡潔に示してください。",
+          ])
+          ai_prompt_text = "\n".join(ai_prompt_lines)
+          ai_prompt_path = os.path.join(os.environ["RUNNER_TEMP"], "ai_review_prompt.txt")
+          with open(ai_prompt_path, "w", encoding="utf-8") as pf:
+              pf.write(ai_prompt_text)
+
           body_lines = [
+              f"## {meta['classification']}",
+              "",
+              f"> {meta['classification_reason']}",
+              "",
               f"上流リポジトリ `{upstream_repo}` に新しいリリースが公開されました。",
               "",
-              f"- **タグ**: `{meta['tag_name']}`",
+              f"- **タグ**: `{tag_name}`（前回タグ: `{prev_tag}`）",
               f"- **リリース名**: {meta['release_name']}",
               f"- **公開日時**: `{meta['published_at']}`",
               f"- **リリース URL**: {meta['html_url']}",
+              compare_line,
+              "",
+              "### 差分ファイル集計",
+              "| 種別 | ファイル数 |",
+              "| --- | ---: |",
+              f"| `assets/` (辞書・アセット) | {counts['assets']} |",
+              f"| Kotlin (`.kt`) | {counts['kotlin']} |",
+              f"| NDK / C++ (`zenz/`, `cpp/`, `CMakeLists.txt`) | {counts['ndk_cpp']} |",
+              f"| XML (`.xml`) | {counts['xml']} |",
+              f"| その他 | {counts['other']} |",
+              f"| **合計** | **{counts['total']}** |",
+              "",
+              "<details>",
+              "<summary>変更ファイル一覧・上流リリースノートを展開</summary>",
+              "",
+              "#### 変更ファイル概要",
+              *diff_preview_lines,
+              "",
+              "#### 上流リリースノート",
+              "~~~~markdown",
+              release_notes_safe,
+              "~~~~",
+              "",
+              "</details>",
+              "",
+              "<details>",
+              "<summary>AI 相談用コピペブロック（無料チャット AI にそのまま貼り付け可能）</summary>",
+              "",
+              "~~~~text",
+              ai_prompt_text,
+              "~~~~",
+              "",
+              "</details>",
               "",
               "> [!IMPORTANT]",
               "> 本リポジトリは単一モジュール `:app` ＋ Jetpack Compose 構成のため、**`git merge` による自動統合は禁止**です（詳細は `ARCHITECTURE.md` を参照してください）。必要な変更のみを手動または AI 経由で個別移植してください。",
@@ -152,4 +415,83 @@ jobs:
               print(f"Created issue: {created_url}")
           finally:
               os.unlink(body_path)
+
+          m = re.search(r"/issues/(\d+)$", created_url)
+          issue_number = m.group(1) if m else ""
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write("created=true\n")
+              out.write(f"issue_number={issue_number}\n")
+              out.write(f"ai_prompt_path={ai_prompt_path}\n")
+          PY
+
+      - name: Optional AI review comment via Gemini API (only when GEMINI_API_KEY is set)
+        if: steps.issue.outputs.created == 'true' && steps.issue.outputs.issue_number != ''
+        env:
+          TARGET_REPO: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ steps.issue.outputs.issue_number }}
+          AI_PROMPT_PATH: ${{ steps.issue.outputs.ai_prompt_path }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          import sys
+          import tempfile
+          import urllib.request
+
+          api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+          if not api_key:
+              print("GEMINI_API_KEY is not configured; skipping optional AI review comment.")
+              sys.exit(0)
+
+          with open(os.environ["AI_PROMPT_PATH"], "r", encoding="utf-8") as f:
+              prompt_text = f.read()
+
+          endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+          payload = json.dumps(
+              {
+                  "contents": [{"parts": [{"text": prompt_text}]}],
+              }
+          ).encode("utf-8")
+
+          req = urllib.request.Request(
+              endpoint,
+              data=payload,
+              headers={
+                  "Content-Type": "application/json",
+                  "x-goog-api-key": api_key,
+              },
+              method="POST",
+          )
+
+          try:
+              with urllib.request.urlopen(req, timeout=60) as resp:
+                  result = json.load(resp)
+              candidates = result.get("candidates") or []
+              parts = ((candidates[0].get("content") or {}).get("parts") or []) if candidates else []
+              ai_text = "\n".join(p.get("text", "") for p in parts if p.get("text")).strip()
+              if not ai_text:
+                  print("::warning::Gemini API returned empty response; skipping AI comment.")
+                  sys.exit(0)
+          except Exception as exc:
+              print(f"::warning::Optional Gemini API comment skipped due to error: {exc}")
+              sys.exit(0)
+
+          comment_body = "## Gemini による移植トリアージ補足\n\n" + ai_text + "\n"
+          with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".md", delete=False) as tf:
+              tf.write(comment_body)
+              comment_path = tf.name
+
+          try:
+              subprocess.check_call(
+                  [
+                      "gh", "issue", "comment", os.environ["ISSUE_NUMBER"],
+                      "--repo", os.environ["TARGET_REPO"],
+                      "--body-file", comment_path,
+                  ]
+              )
+              print(f"Posted optional Gemini review comment to issue #{os.environ['ISSUE_NUMBER']}.")
+          finally:
+              os.unlink(comment_path)
           PY

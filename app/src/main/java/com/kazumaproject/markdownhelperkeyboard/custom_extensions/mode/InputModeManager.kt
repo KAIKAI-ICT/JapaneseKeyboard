@@ -73,6 +73,16 @@ object InputModeManager {
     }
 
     /**
+     * Returns the short label of the destination mode that [nextCycledMode] will switch to,
+     * so mode-cycling keys (e.g. bottom-left in ABC mode) display the next target rather than
+     * repeating the currently active mode label.
+     */
+    fun modeSwitchLabel(
+        currentMode: KeyboardInputMode,
+        enabledModes: Set<KeyboardInputMode>
+    ): String = nextCycledMode(currentMode, enabledModes).shortLabel
+
+    /**
      * Guards direct mode switches (such as the TenKey "ABC" key).
      * If [targetMode] is disabled, keeps the current valid mode instead of entering a disabled mode.
      */
