@@ -39,6 +39,7 @@ class SumireApplication : Application() {
             dictionaryStore.loadFastDictionaries()
             dictionaryStore.loadSystemDictionary()
             _systemDictionaryLoaded.value = dictionaryStore.isSystemReady
+            dictionaryStore.loadEnglishDictionary()
         }
     }
 }

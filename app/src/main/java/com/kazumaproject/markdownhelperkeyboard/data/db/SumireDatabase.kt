@@ -5,6 +5,8 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.kazumaproject.markdownhelperkeyboard.candidate_order.database.CandidateOrderOverrideDao
 import com.kazumaproject.markdownhelperkeyboard.candidate_order.database.CandidateOrderOverrideEntity
 import com.kazumaproject.markdownhelperkeyboard.clipboard_history.database.ClipboardHistoryDao
@@ -18,9 +20,10 @@ import com.kazumaproject.markdownhelperkeyboard.clipboard_history.database.ItemT
         UserDictionaryEntity::class,
         UserTemplateEntity::class,
         LearnedWordEntity::class,
+        LearnedBigramEntity::class,
         CustomKeyboardEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 @TypeConverters(ItemTypeConverter::class)
@@ -30,11 +33,34 @@ abstract class SumireDatabase : RoomDatabase() {
     abstract fun userDictionaryDao(): UserDictionaryDao
     abstract fun userTemplateDao(): UserTemplateDao
     abstract fun learnedWordDao(): LearnedWordDao
+    abstract fun learnedBigramDao(): LearnedBigramDao
     abstract fun customKeyboardDao(): CustomKeyboardDao
 
     companion object {
         @Volatile
         private var INSTANCE: SumireDatabase? = null
+
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `learned_bigrams` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `previousWord` TEXT NOT NULL,
+                        `nextWord` TEXT NOT NULL,
+                        `usageCount` INTEGER NOT NULL,
+                        `lastUsedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_learned_bigrams_previousWord` ON `learned_bigrams` (`previousWord`)"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_learned_bigrams_previousWord_nextWord` ON `learned_bigrams` (`previousWord`, `nextWord`)"
+                )
+            }
+        }
 
         fun getInstance(context: Context): SumireDatabase {
             return INSTANCE ?: synchronized(this) {
@@ -42,7 +68,7 @@ abstract class SumireDatabase : RoomDatabase() {
                     context.applicationContext,
                     SumireDatabase::class.java,
                     "sumire_keyboard.db"
-                ).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2).build().also { INSTANCE = it }
             }
         }
     }

@@ -1,8 +1,12 @@
 package com.kazumaproject.markdownhelperkeyboard.ui.screens
 
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,10 +28,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
@@ -48,10 +57,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -62,15 +73,38 @@ import com.kazumaproject.markdownhelperkeyboard.data.db.CustomKeySpec
 import com.kazumaproject.markdownhelperkeyboard.data.db.CustomKeyboardEntity
 import com.kazumaproject.markdownhelperkeyboard.ui.SumireViewModel
 import com.kazumaproject.markdownhelperkeyboard.ui.theme.SumireMonoFont
+import kotlinx.coroutines.launch
 
 @Composable
 fun CustomLayoutsScreen(
     viewModel: SumireViewModel,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val layouts by viewModel.customKeyboards.collectAsStateWithLifecycle()
     var showCreateDialog by remember { mutableStateOf(false) }
     var editingTarget by remember { mutableStateOf<Pair<CustomKeyboardEntity, CustomKeySpec>?>(null) }
+    var renamingTarget by remember { mutableStateOf<CustomKeyboardEntity?>(null) }
+
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val json = viewModel.repository.exportCustomKeyboardsJson()
+                context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) }
+                Toast.makeText(context, "カスタム配列をエクスポートしました", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText().orEmpty()
+                val count = runCatching { viewModel.repository.importCustomKeyboardsJson(raw) }.getOrDefault(0)
+                Toast.makeText(context, "${count}件のカスタム配列をインポートしました", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -88,7 +122,7 @@ fun CustomLayoutsScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
@@ -102,11 +136,55 @@ fun CustomLayoutsScreen(
                 )
             }
 
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { importLauncher.launch(arrayOf("application/json", "text/*")) },
+                    modifier = Modifier.weight(1f).testTag("custom_layouts_import_button")
+                ) {
+                    Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("インポート")
+                }
+                OutlinedButton(
+                    onClick = { exportLauncher.launch("sumire-custom-layouts.json") },
+                    enabled = layouts.isNotEmpty(),
+                    modifier = Modifier.weight(1f).testTag("custom_layouts_export_button")
+                ) {
+                    Icon(Icons.Default.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("エクスポート")
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "雛形:",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                AssistChip(
+                    onClick = { viewModel.createPresetCustomKeyboard("kana") },
+                    label = { Text("＋ 標準かな 3×3") },
+                    modifier = Modifier.testTag("preset_custom_kana")
+                )
+                AssistChip(
+                    onClick = { viewModel.createPresetCustomKeyboard("markdown") },
+                    label = { Text("＋ 記号 & Markdown 3×3") },
+                    modifier = Modifier.testTag("preset_custom_markdown")
+                )
+            }
+
             if (layouts.isEmpty()) {
                 EmptyStateCard(
                     icon = Icons.Default.GridView,
                     title = "カスタムレイアウトはまだありません",
-                    subtitle = "右下の＋ボタンからテンキー雛形や自由グリッドを作成し、Studio やシステムIMEの「カスタム」モードで利用できます。"
+                    subtitle = "上の雛形や右下の＋ボタンからテンキー雛形・自由グリッドを作成し、Studio やシステムIMEの「カスタム」モードで利用できます。"
                 )
             } else {
                 LazyColumn(
@@ -121,6 +199,8 @@ fun CustomLayoutsScreen(
                             entity = layout,
                             keys = keys,
                             onActivate = { viewModel.activateCustomKeyboard(layout.id) },
+                            onDuplicate = { viewModel.duplicateCustomKeyboard(layout) },
+                            onRename = { renamingTarget = layout },
                             onDelete = { viewModel.deleteCustomKeyboard(layout.id) },
                             onEditKey = { keySpec -> editingTarget = layout to keySpec }
                         )
@@ -136,6 +216,17 @@ fun CustomLayoutsScreen(
             onCreate = { name, cols, rows, fromTenKey ->
                 viewModel.createCustomKeyboard(name, cols, rows, fromTenKey)
                 showCreateDialog = false
+            }
+        )
+    }
+
+    renamingTarget?.let { entity ->
+        RenameCustomLayoutDialog(
+            currentName = entity.name,
+            onDismiss = { renamingTarget = null },
+            onRename = { newName ->
+                viewModel.renameCustomKeyboard(entity, newName)
+                renamingTarget = null
             }
         )
     }
@@ -157,6 +248,8 @@ private fun CustomLayoutCard(
     entity: CustomKeyboardEntity,
     keys: List<CustomKeySpec>,
     onActivate: () -> Unit,
+    onDuplicate: () -> Unit,
+    onRename: () -> Unit,
     onDelete: () -> Unit,
     onEditKey: (CustomKeySpec) -> Unit
 ) {
@@ -221,6 +314,20 @@ private fun CustomLayoutCard(
                         contentDescription = if (entity.isActive) "Active layout" else "Activate layout",
                         tint = if (entity.isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+
+                IconButton(
+                    onClick = onRename,
+                    modifier = Modifier.testTag("rename_layout_${entity.id}")
+                ) {
+                    Icon(Icons.Default.Edit, contentDescription = "Rename layout")
+                }
+
+                IconButton(
+                    onClick = onDuplicate,
+                    modifier = Modifier.testTag("duplicate_layout_${entity.id}")
+                ) {
+                    Icon(Icons.Default.ContentCopy, contentDescription = "Duplicate layout")
                 }
 
                 IconButton(
@@ -479,6 +586,38 @@ private fun EditCustomKeyDialog(
                     )
                 },
                 modifier = Modifier.testTag("save_custom_key_button")
+            ) { Text("保存") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("キャンセル") }
+        }
+    )
+}
+
+@Composable
+private fun RenameCustomLayoutDialog(
+    currentName: String,
+    onDismiss: () -> Unit,
+    onRename: (String) -> Unit
+) {
+    var name by remember(currentName) { mutableStateOf(currentName) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("レイアウト名の変更") },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text("新しいレイアウト名") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("rename_layout_input")
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = { onRename(name.trim()) },
+                enabled = name.isNotBlank(),
+                modifier = Modifier.testTag("confirm_rename_layout_button")
             ) { Text("保存") }
         },
         dismissButton = {

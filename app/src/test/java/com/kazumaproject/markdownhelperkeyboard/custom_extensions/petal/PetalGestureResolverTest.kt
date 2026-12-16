@@ -55,25 +55,46 @@ class PetalGestureResolverTest {
     }
 
     @Test
-    fun taRowModifierOnceThenCenterProducesSmallTsuAndPetalsProduceDakuten() {
+    fun taRowDownFlickProducesDaAndCenterProducesSmallTsuForTsuVowel() {
         val taKey = PetalKeyMaps.findById("ta")!!
         val resolver = PetalGestureResolver(centerRadiusPx = 24f, radialHysteresisPx = 4f)
 
-        // Down -> Bottom modifier sector -> back to Center -> Release => "っ"
+        // Straight Down flick + Release => "だ" (default vowel 0 = left)
         resolver.onDown()
-        val enterMod = resolver.onMove(0f, 36f, taKey)
-        assertTrue(enterMod.stageChanged)
-        assertEquals(1, enterMod.state.stageIndex)
-        assertEquals(PetalZone.MODIFIER_SECTOR, enterMod.state.activeZone)
+        val enterMod1 = resolver.onMove(0f, 36f, taKey)
+        assertTrue(enterMod1.stageChanged)
+        assertEquals(1, enterMod1.state.stageIndex)
+        assertEquals(0, enterMod1.state.selectedVowelIndex)
+        assertEquals(PetalZone.MODIFIER_SECTOR, enterMod1.state.activeZone)
+        assertEquals("だ", resolver.onUp(0f, 36f, taKey))
 
-        val backCenter = resolver.onMove(0f, 0f, taKey)
-        assertFalse(backCenter.stageChanged)
-        assertEquals(1, backCenter.state.stageIndex)
-        assertEquals(PetalZone.CENTER, backCenter.state.activeZone)
+        // Up (つ) -> Down => "づ"
+        resolver.onDown()
+        resolver.onMove(0f, -50f, taKey)
+        assertEquals("づ", resolver.onUp(0f, 36f, taKey))
 
+        // Up (つ) -> Down -> Center => "っ"
+        resolver.onDown()
+        resolver.onMove(0f, -50f, taKey)
+        resolver.onMove(0f, 36f, taKey)
         assertEquals("っ", resolver.onUp(0f, 0f, taKey))
 
-        // Down -> Bottom modifier sector -> Up-Right petal => "で"
+        // Down -> Up (づ) -> Center => "っ"
+        resolver.onDown()
+        resolver.onMove(0f, 36f, taKey)
+        resolver.onMove(0f, -50f, taKey)
+        assertEquals("っ", resolver.onUp(0f, 0f, taKey))
+
+        // Down -> Up -> Down + Release => "っ"
+        resolver.onDown()
+        resolver.onMove(0f, 36f, taKey)
+        resolver.onMove(0f, -50f, taKey)
+        val enterMod2 = resolver.onMove(0f, 36f, taKey)
+        assertTrue(enterMod2.stageChanged)
+        assertEquals(2, enterMod2.state.stageIndex)
+        assertEquals("っ", resolver.onUp(0f, 36f, taKey))
+
+        // Down -> Up-Right petal => "で"
         resolver.onDown()
         resolver.onMove(0f, 36f, taKey)
         val (dx, dy) = pointAt(50f, 315f)
@@ -81,33 +102,64 @@ class PetalGestureResolverTest {
     }
 
     @Test
-    fun haRowDoubleToggleSingleStrokeProducesPoAndCyclesBackToSeion() {
+    fun haRowSupportsDownBaDownCenterPaUpDownBuAndCenterPuPaths() {
         val haKey = PetalKeyMaps.findById("ha")!!
         val resolver = PetalGestureResolver(centerRadiusPx = 24f, radialHysteresisPx = 4f)
 
+        // 下 -> ば (default vowel 0 = left)
         resolver.onDown()
+        val down1 = resolver.onMove(0f, 36f, haKey)
+        assertTrue(down1.stageChanged)
+        assertEquals(1, down1.state.stageIndex)
+        assertEquals("ぱ", haKey.centerCharFor(down1.state.stageIndex, down1.state.selectedVowelIndex))
+        assertEquals("ば", resolver.onUp(0f, 36f, haKey))
 
-        // 1st entry into bottom modifier sector -> stage 1 (濁音)
-        val step1 = resolver.onMove(0f, 36f, haKey)
-        assertTrue(step1.stageChanged)
-        assertEquals(1, step1.state.stageIndex)
-        assertEquals("ば", haKey.charFor(step1.state.stageIndex, PetalZone.PETAL_LEFT))
-        assertEquals("ぼ", haKey.charFor(step1.state.stageIndex, PetalZone.PETAL_RIGHT))
+        // した真ん中 (Down -> Center) -> ぱ
+        resolver.onDown()
+        resolver.onMove(0f, 36f, haKey)
+        assertEquals("ぱ", resolver.onUp(0f, 0f, haKey))
 
-        // Return toward center (distance <= 20f) -> re-arms modifier sector
-        val step2 = resolver.onMove(0f, 10f, haKey)
-        assertFalse(step2.stageChanged)
-        assertEquals(PetalZone.CENTER, step2.state.activeZone)
-        assertEquals(1, step2.state.stageIndex)
+        // 上下 (Up -> Down) -> ぶ
+        resolver.onDown()
+        resolver.onMove(0f, -50f, haKey)
+        assertEquals("ぶ", resolver.onUp(0f, 36f, haKey))
 
-        // 2nd entry into bottom modifier sector -> stage 2 (半濁音)
-        val step3 = resolver.onMove(0f, 36f, haKey)
-        assertTrue(step3.stageChanged)
-        assertEquals(2, step3.state.stageIndex)
-        assertEquals("ぱ", haKey.charFor(step3.state.stageIndex, PetalZone.PETAL_LEFT))
-        assertEquals("ぽ", haKey.charFor(step3.state.stageIndex, PetalZone.PETAL_RIGHT))
+        // 上下真ん中 (Up -> Down -> Center) -> ぷ
+        resolver.onDown()
+        resolver.onMove(0f, -50f, haKey)
+        resolver.onMove(0f, 36f, haKey)
+        assertEquals("ぷ", resolver.onUp(0f, 0f, haKey))
 
-        // Move to right petal (0°) and lift -> commits "ぽ"
+        // 下上真ん中 (Down -> Up -> Center) -> ぷ (also verify preview while on Up: petal=ぶ, center=ぷ)
+        resolver.onDown()
+        resolver.onMove(0f, 36f, haKey)
+        val atUp = resolver.onMove(0f, -50f, haKey)
+        assertFalse(atUp.stageChanged)
+        assertEquals(PetalZone.PETAL_UP, atUp.state.activeZone)
+        assertEquals(1, atUp.state.stageIndex)
+        assertEquals("ぶ", haKey.charFor(atUp.state.stageIndex, atUp.state.activeZone))
+        assertEquals("ぷ", haKey.centerCharFor(atUp.state.stageIndex, atUp.state.selectedVowelIndex))
+        assertEquals("ぷ", resolver.onUp(0f, 0f, haKey))
+
+        // 下上 (Down -> Up) -> ぶ
+        resolver.onDown()
+        resolver.onMove(0f, 36f, haKey)
+        assertEquals("ぶ", resolver.onUp(0f, -50f, haKey))
+
+        // Down -> Up -> Down -> ぷ (2nd modifier entry preserves selected vowel 2)
+        resolver.onDown()
+        resolver.onMove(0f, 36f, haKey)
+        resolver.onMove(0f, -50f, haKey)
+        val down2 = resolver.onMove(0f, 36f, haKey)
+        assertTrue(down2.stageChanged)
+        assertEquals(2, down2.state.stageIndex)
+        assertEquals("ぷ", resolver.onUp(0f, 36f, haKey))
+
+        // Move to right petal (0°) from stage 2 and lift -> commits "ぽ"
+        resolver.onDown()
+        resolver.onMove(0f, 36f, haKey)
+        resolver.onMove(0f, 10f, haKey)
+        resolver.onMove(0f, 36f, haKey)
         val (rx, ry) = pointAt(50f, 0f)
         assertEquals("ぽ", resolver.onUp(rx, ry, haKey))
 
@@ -127,17 +179,23 @@ class PetalGestureResolverTest {
     fun smallKanaAndUnmodifiedRowsBehavePerSpecification() {
         val resolver = PetalGestureResolver(centerRadiusPx = 24f)
 
+        // あ row: Down flick -> "ぁ"
+        val aKey = PetalKeyMaps.findById("a")!!
+        resolver.onDown()
+        assertEquals("ぁ", resolver.onUp(0f, 36f, aKey))
+
         // や row: 清音 -> 小書き
         val yaKey = PetalKeyMaps.findById("ya")!!
         resolver.onDown()
         resolver.onMove(0f, 36f, yaKey)
         assertEquals("ゅ", resolver.onUp(0f, -50f, yaKey))
+        resolver.onDown()
+        assertEquals("ゃ", resolver.onUp(0f, 36f, yaKey))
 
         // わ row: 清音 -> 小書き
         val waKey = PetalKeyMaps.findById("wa")!!
         resolver.onDown()
-        resolver.onMove(0f, 36f, waKey)
-        assertEquals("ゎ", resolver.onUp(0f, 0f, waKey))
+        assertEquals("ゎ", resolver.onUp(0f, 36f, waKey))
 
         // な row: no modifier cycle (stageChanged = false, stays stage 0)
         val naKey = PetalKeyMaps.findById("na")!!
@@ -149,16 +207,17 @@ class PetalGestureResolverTest {
     }
 
     @Test
-    fun releasingInsideModifierSectorCancelsInput() {
-        val haKey = PetalKeyMaps.findById("ha")!!
+    fun releasingInsideModifierSectorCancelsOnlyForUnmodifiableKeys() {
+        val kaKey = PetalKeyMaps.findById("ka")!!
         val naKey = PetalKeyMaps.findById("na")!!
         val resolver = PetalGestureResolver(centerRadiusPx = 24f)
 
+        // Modifiable key commits its voiced form when released in modifier sector
         resolver.onDown()
-        resolver.onMove(0f, 40f, haKey)
-        assertNull(resolver.onUp(0f, 40f, haKey))
+        resolver.onMove(0f, 40f, kaKey)
+        assertEquals("が", resolver.onUp(0f, 40f, kaKey))
 
-        // Even on non-modifiable key, releasing in bottom modifier sector cancels
+        // Non-modifiable key still cancels when released in bottom modifier sector
         resolver.onDown()
         assertNull(resolver.onUp(0f, 40f, naKey))
     }

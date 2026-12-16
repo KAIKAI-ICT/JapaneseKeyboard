@@ -30,7 +30,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.SortByAlpha
-import androidx.compose.material.icons.filled.TextSnippet
+import androidx.compose.material.icons.automirrored.filled.TextSnippet
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -314,7 +314,7 @@ private fun UserTemplatesTab(viewModel: SumireViewModel) {
 
         if (templates.isEmpty()) {
             EmptyStateCard(
-                icon = Icons.Default.TextSnippet,
+                icon = Icons.AutoMirrored.Filled.TextSnippet,
                 title = "定型文（スニペット）はまだありません",
                 subtitle = "「めーる」「じゅうしょ」「あいさつ」などの読みで全文一致呼び出しができます。"
             )

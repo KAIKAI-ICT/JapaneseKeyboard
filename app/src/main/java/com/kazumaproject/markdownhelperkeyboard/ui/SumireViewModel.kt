@@ -15,6 +15,9 @@ import com.kazumaproject.markdownhelperkeyboard.candidate_order.model.CandidateO
 import com.kazumaproject.markdownhelperkeyboard.candidate_order.model.SavedCandidateOrderGroup
 import com.kazumaproject.markdownhelperkeyboard.clipboard_history.database.ClipboardHistoryItem
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.delete.EditorTextConnection
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.editing.TextEditingPolicy
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.position.KeyboardHorizontalAlignment
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.position.OneHandedMode
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.qwerty.QwertyAbcOffRomajiBehavior
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.theme.CustomThemeColorSlot
 import com.kazumaproject.markdownhelperkeyboard.data.db.CustomKeySpec
@@ -102,7 +105,8 @@ class SumireViewModel(
         dictStore = dictionaryStore,
         repository = repository,
         persistRecentSymbols = preferences::updateRecentSymbols,
-        persistNumberPadFullWidth = preferences::updateNumberPadFullWidthDigits
+        persistNumberPadFullWidth = preferences::updateNumberPadFullWidthDigits,
+        persistOneHandedMode = preferences::updateOneHandedMode
     )
 
     private var composingStartIndex: Int = -1
@@ -211,6 +215,73 @@ class SumireViewModel(
             }
 
             override fun getDocumentLength(): Int = _sandboxField.value.text.length
+
+            private var sandboxSelectionAnchor: Int = 0
+
+            override fun performSelectAll(): Boolean {
+                val len = _sandboxField.value.text.length
+                sandboxSelectionAnchor = 0
+                _sandboxField.value = _sandboxField.value.copy(selection = TextRange(0, len))
+                return true
+            }
+
+            override fun performCopy(): Boolean {
+                val current = _sandboxField.value
+                val start = current.selection.min.coerceIn(0, current.text.length)
+                val end = current.selection.max.coerceIn(0, current.text.length)
+                val selected = current.text.substring(start, end)
+                if (selected.isEmpty()) return false
+                copyToSystemClipboard(selected, saveToHistory = true)
+                return true
+            }
+
+            override fun performCut(): Boolean {
+                val current = _sandboxField.value
+                val start = current.selection.min.coerceIn(0, current.text.length)
+                val end = current.selection.max.coerceIn(0, current.text.length)
+                val selected = current.text.substring(start, end)
+                if (selected.isEmpty()) return false
+                copyToSystemClipboard(selected, saveToHistory = true)
+                val updated = current.text.removeRange(start, end)
+                sandboxSelectionAnchor = start
+                _sandboxField.value = TextFieldValue(updated, TextRange(start))
+                return true
+            }
+
+            override fun performPaste(): Boolean {
+                val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
+                val clipText = cm.primaryClip?.getItemAt(0)?.coerceToText(app)?.toString().orEmpty()
+                if (clipText.isEmpty()) return false
+                commitText(clipText, 1)
+                return true
+            }
+
+            override fun stepCursor(
+                deltaHorizontal: Int,
+                deltaLines: Int,
+                toStart: Boolean,
+                toEnd: Boolean,
+                extendSelection: Boolean
+            ): Boolean {
+                val current = _sandboxField.value
+                if (!extendSelection || current.selection.collapsed) {
+                    sandboxSelectionAnchor = current.selection.start
+                }
+                val result = TextEditingPolicy.applyCursorStep(
+                    text = current.text,
+                    selectionStart = current.selection.start,
+                    selectionEnd = current.selection.end,
+                    anchorIndex = sandboxSelectionAnchor,
+                    selectionMode = extendSelection,
+                    deltaHorizontal = deltaHorizontal,
+                    deltaLines = deltaLines,
+                    moveToStart = toStart,
+                    moveToEnd = toEnd
+                )
+                sandboxSelectionAnchor = result.anchor
+                _sandboxField.value = current.copy(selection = TextRange(result.rangeStart, result.rangeEnd))
+                return true
+            }
         }
 
         override fun showNotice(message: String) {
@@ -438,6 +509,68 @@ class SumireViewModel(
         }
     }
 
+    fun duplicateCustomKeyboard(entity: CustomKeyboardEntity) {
+        viewModelScope.launch {
+            val keys = repository.decodeCustomKeys(entity.keysJson)
+            repository.saveCustomKeyboard(
+                name = "${entity.name} コピー",
+                columns = entity.columns,
+                rows = entity.rows,
+                keys = keys,
+                activate = true
+            )
+            showMessage("「${entity.name}」を複製しました")
+        }
+    }
+
+    fun renameCustomKeyboard(entity: CustomKeyboardEntity, newName: String) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            val keys = repository.decodeCustomKeys(entity.keysJson)
+            repository.saveCustomKeyboard(
+                id = entity.id,
+                name = trimmed,
+                columns = entity.columns,
+                rows = entity.rows,
+                keys = keys,
+                activate = entity.isActive
+            )
+        }
+    }
+
+    fun createPresetCustomKeyboard(presetId: String) {
+        viewModelScope.launch {
+            val (name, cols, rows, keys) = when (presetId) {
+                "markdown" -> QuadCustom(
+                    "記号 & Markdown 3×3",
+                    3,
+                    3,
+                    listOf(
+                        CustomKeySpec(0, "#見出", "# ", "## ", "### ", "- ", "- [ ] "),
+                        CustomKeySpec(1, "**太字**", "**", "*", "~~", "`", "```\n"),
+                        CustomKeySpec(2, "括弧", "「", "」", "（", "）", "【"),
+                        CustomKeySpec(3, "矢印", "→", "←", "↑", "↓", "⇒"),
+                        CustomKeySpec(4, "記号", "・", "…", "※", "〜", "★"),
+                        CustomKeySpec(5, "数式", "+", "-", "*", "/", "="),
+                        CustomKeySpec(6, "URL", "https://", "[", "]", "(", ")"),
+                        CustomKeySpec(7, "句読", "、", "。", "？", "！", "："),
+                        CustomKeySpec(8, "挨拶", "お世話になっております。", "よろしくお願いいたします。", "ありがとうございます。", "承知いたしました。", "お疲れ様です。")
+                    )
+                )
+                else -> QuadCustom(
+                    "標準かな 3×3",
+                    3,
+                    3,
+                    defaultCustomTemplateKeys()
+                )
+            }
+            repository.saveCustomKeyboard(name = name, columns = cols, rows = rows, keys = keys, activate = true)
+            keyboardController.setMode(KeyboardInputMode.CUSTOM)
+            showMessage("プリセット「$name」を作成しました")
+        }
+    }
+
     fun deleteCustomKeyboard(id: Long) {
         viewModelScope.launch { repository.deleteCustomKeyboard(id) }
     }
@@ -480,7 +613,18 @@ class SumireViewModel(
     fun setTenKeyLeftKeyAction(action: TenKeyLeftKeyAction) = viewModelScope.launch { preferences.updateTenKeyLeftKeyAction(action) }
     fun setQwertyAbcOffRomajiBehavior(behavior: QwertyAbcOffRomajiBehavior) =
         viewModelScope.launch { preferences.updateQwertyAbcOffRomajiBehavior(behavior) }
+    fun setQwertyFlickUpMode(mode: com.kazumaproject.markdownhelperkeyboard.custom_extensions.qwerty.QwertyFlickUpMode) =
+        viewModelScope.launch { preferences.updateQwertyFlickUpMode(mode) }
     fun setKeyHeight(heightDp: Float) = viewModelScope.launch { preferences.updateKeyHeight(heightDp) }
+    fun setKeyboardBottomOffsetDp(offsetDp: Float) =
+        viewModelScope.launch { preferences.updateKeyboardBottomOffsetDp(offsetDp) }
+    fun setKeyboardSideMarginDp(marginDp: Float) =
+        viewModelScope.launch { preferences.updateKeyboardSideMarginDp(marginDp) }
+    fun setKeyboardHorizontalAlignment(alignment: KeyboardHorizontalAlignment) =
+        viewModelScope.launch { preferences.updateKeyboardHorizontalAlignment(alignment) }
+    fun setOneHandedMode(mode: OneHandedMode) =
+        viewModelScope.launch { preferences.updateOneHandedMode(mode) }
+    fun resetKeyboardPosition() = viewModelScope.launch { preferences.resetKeyboardPosition() }
     fun setFlickSensitivity(sensDp: Float) = viewModelScope.launch { preferences.updateFlickSensitivity(sensDp) }
     fun setTouchOffsetXDp(offsetDp: Float) = viewModelScope.launch { preferences.updateTouchOffsetXDp(offsetDp) }
     fun setTouchOffsetYDp(offsetDp: Float) = viewModelScope.launch { preferences.updateTouchOffsetYDp(offsetDp) }
@@ -492,4 +636,11 @@ class SumireViewModel(
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T = SumireViewModel(app) as T
     }
+
+    private data class QuadCustom(
+        val name: String,
+        val cols: Int,
+        val rows: Int,
+        val keys: List<CustomKeySpec>
+    )
 }

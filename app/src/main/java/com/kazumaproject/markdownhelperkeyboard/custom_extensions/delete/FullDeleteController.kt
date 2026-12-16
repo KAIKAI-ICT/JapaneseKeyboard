@@ -20,6 +20,17 @@ interface EditorTextConnection {
     fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean
     fun commitText(text: String, newCursorPosition: Int)
     fun getDocumentLength(): Int? = null
+    fun performSelectAll(): Boolean = false
+    fun performCopy(): Boolean = false
+    fun performCut(): Boolean = false
+    fun performPaste(): Boolean = false
+    fun stepCursor(
+        deltaHorizontal: Int = 0,
+        deltaLines: Int = 0,
+        toStart: Boolean = false,
+        toEnd: Boolean = false,
+        extendSelection: Boolean = false
+    ): Boolean = false
 }
 
 data class DeleteExecutionResult(

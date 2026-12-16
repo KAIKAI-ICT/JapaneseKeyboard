@@ -7,8 +7,14 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.lifecycle.Lifecycle
@@ -29,6 +35,7 @@ import com.kazumaproject.markdownhelperkeyboard.keyboard.ImeTarget
 import com.kazumaproject.markdownhelperkeyboard.keyboard.KeyboardController
 import com.kazumaproject.markdownhelperkeyboard.keyboard.SumireKeyboardPanel
 import com.kazumaproject.markdownhelperkeyboard.ui.theme.SumireAppTheme
+import com.kazumaproject.markdownhelperkeyboard.ui.theme.paletteForPreset
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -78,7 +85,11 @@ class IMEService : InputMethodService(), LifecycleOwner, ViewModelStoreOwner, Sa
         }
 
         override val editorConnection: EditorTextConnection?
-            get() = currentInputConnection?.let { AndroidInputConnectionAdapter(it) }
+            get() = currentInputConnection?.let {
+                AndroidInputConnectionAdapter(it, ::sendDownUpKeyEvents) { event ->
+                    it.sendKeyEvent(event)
+                }
+            }
 
         override fun showNotice(message: String) {
             Toast.makeText(this@IMEService, message, Toast.LENGTH_SHORT).show()
@@ -86,7 +97,9 @@ class IMEService : InputMethodService(), LifecycleOwner, ViewModelStoreOwner, Sa
     }
 
     private class AndroidInputConnectionAdapter(
-        private val ic: InputConnection
+        private val ic: InputConnection,
+        private val sendKey: (Int) -> Unit,
+        private val sendKeyEvent: (KeyEvent) -> Boolean
     ) : EditorTextConnection {
         override fun beginBatchEdit() {
             ic.beginBatchEdit()
@@ -111,6 +124,45 @@ class IMEService : InputMethodService(), LifecycleOwner, ViewModelStoreOwner, Sa
 
         override fun getDocumentLength(): Int? =
             runCatching { ic.getExtractedText(ExtractedTextRequest(), 0)?.text?.length }.getOrNull()
+
+        override fun performSelectAll(): Boolean =
+            ic.performContextMenuAction(android.R.id.selectAll)
+
+        override fun performCopy(): Boolean =
+            ic.performContextMenuAction(android.R.id.copy)
+
+        override fun performCut(): Boolean =
+            ic.performContextMenuAction(android.R.id.cut)
+
+        override fun performPaste(): Boolean =
+            ic.performContextMenuAction(android.R.id.paste)
+
+        override fun stepCursor(
+            deltaHorizontal: Int,
+            deltaLines: Int,
+            toStart: Boolean,
+            toEnd: Boolean,
+            extendSelection: Boolean
+        ): Boolean {
+            val keyCode = when {
+                toStart -> KeyEvent.KEYCODE_MOVE_HOME
+                toEnd -> KeyEvent.KEYCODE_MOVE_END
+                deltaLines < 0 -> KeyEvent.KEYCODE_DPAD_UP
+                deltaLines > 0 -> KeyEvent.KEYCODE_DPAD_DOWN
+                deltaHorizontal < 0 -> KeyEvent.KEYCODE_DPAD_LEFT
+                deltaHorizontal > 0 -> KeyEvent.KEYCODE_DPAD_RIGHT
+                else -> return false
+            }
+            if (extendSelection) {
+                val now = android.os.SystemClock.uptimeMillis()
+                sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SHIFT_LEFT, 0))
+                sendKey(keyCode)
+                sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_SHIFT_LEFT, 0))
+            } else {
+                sendKey(keyCode)
+            }
+            return true
+        }
     }
 
     override fun onCreate() {
@@ -125,7 +177,8 @@ class IMEService : InputMethodService(), LifecycleOwner, ViewModelStoreOwner, Sa
             dictStore = app.dictionaryStore,
             repository = app.repository,
             persistRecentSymbols = app.preferences::updateRecentSymbols,
-            persistNumberPadFullWidth = app.preferences::updateNumberPadFullWidthDigits
+            persistNumberPadFullWidth = app.preferences::updateNumberPadFullWidthDigits,
+            persistOneHandedMode = app.preferences::updateOneHandedMode
         )
         controller.attachTarget(imeTarget)
 
@@ -151,12 +204,24 @@ class IMEService : InputMethodService(), LifecycleOwner, ViewModelStoreOwner, Sa
             setContent {
                 val uiState by controller.state.collectAsState()
                 val settings by app.preferences.settingsFlow.collectAsState(initial = SumireSettings())
+                val palette = paletteForPreset(
+                    preset = settings.themePreset,
+                    isSystemDark = isSystemInDarkTheme(),
+                    customProfile = settings.customThemeProfile
+                )
                 SumireAppTheme {
-                    SumireKeyboardPanel(
-                        state = uiState,
-                        settings = settings,
-                        controller = controller
-                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(palette.background)
+                            .navigationBarsPadding()
+                    ) {
+                        SumireKeyboardPanel(
+                            state = uiState,
+                            settings = settings,
+                            controller = controller
+                        )
+                    }
                 }
             }
         }
@@ -172,6 +237,7 @@ class IMEService : InputMethodService(), LifecycleOwner, ViewModelStoreOwner, Sa
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        controller.clearSnippetDraftForHide()
         controller.clearComposing()
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
