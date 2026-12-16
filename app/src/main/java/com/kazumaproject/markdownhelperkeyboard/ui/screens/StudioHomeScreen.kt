@@ -1,9 +1,7 @@
 package com.kazumaproject.markdownhelperkeyboard.ui.screens
 
-import android.content.Context
 import android.content.Intent
 import android.provider.Settings
-import android.view.inputmethod.InputMethodManager
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -32,7 +30,6 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -193,7 +190,7 @@ fun StudioHomeScreen(
                             Text(
                                 text = when {
                                     imeStatus.isSelected -> "Sumire がシステム標準キーボードに設定済み"
-                                    imeStatus.isEnabled -> "Sumire は有効化済み — 入力切替で選択できます"
+                                    imeStatus.isEnabled -> "Sumire は有効化済み — システム設定のキーボード切替から選択できます"
                                     else -> "システム設定で Sumire キーボードを有効化"
                                 },
                                 style = MaterialTheme.typography.titleMedium
@@ -205,34 +202,17 @@ fun StudioHomeScreen(
                             )
                         }
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    Button(
+                        onClick = {
+                            context.startActivity(
+                                Intent(Settings.ACTION_INPUT_METHOD_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("enable_ime_button")
                     ) {
-                        Button(
-                            onClick = {
-                                context.startActivity(
-                                    Intent(Settings.ACTION_INPUT_METHOD_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                )
-                            },
-                            modifier = Modifier.weight(1f).testTag("enable_ime_button")
-                        ) {
-                            Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("IMEを有効化", maxLines = 1)
-                        }
-                        FilledTonalButton(
-                            onClick = {
-                                val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-                                imm?.showInputMethodPicker()
-                                viewModel.refreshImeStatus()
-                            },
-                            modifier = Modifier.weight(1f).testTag("switch_ime_button")
-                        ) {
-                            Icon(Icons.Default.Keyboard, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("キーボード切替", maxLines = 1)
-                        }
+                        Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("IMEを有効化", maxLines = 1)
                     }
                 }
             }

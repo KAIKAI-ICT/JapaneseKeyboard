@@ -2,6 +2,7 @@ package com.kazumaproject.markdownhelperkeyboard.converter.engine
 
 import android.content.Context
 import android.util.Log
+import com.kazumaproject.markdownhelperkeyboard.converter.ConnectionMatrix
 import com.kazumaproject.markdownhelperkeyboard.converter.bitset.SuccinctBitVector
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -18,6 +19,31 @@ data class DictHit(
     val posIndex: Short = 0
 )
 
+class PosTable(
+    private val leftIds: ShortArray,
+    private val rightIds: ShortArray
+) {
+    fun leftId(posIndex: Short, defaultId: Int = 1851): Int {
+        val idx = posIndex.toInt()
+        return if (idx in leftIds.indices) leftIds[idx].toInt() else defaultId
+    }
+
+    fun rightId(posIndex: Short, defaultId: Int = 1851): Int {
+        val idx = posIndex.toInt()
+        return if (idx in rightIds.indices) rightIds[idx].toInt() else defaultId
+    }
+
+    companion object {
+        fun loadFromStream(input: InputStream): PosTable {
+            return ObjectInputStream(BufferedInputStream(input)).use { ois ->
+                val left = ois.readObject() as ShortArray
+                val right = ois.readObject() as ShortArray
+                PosTable(left, right)
+            }
+        }
+    }
+}
+
 /**
  * Pure-Kotlin reader for Sumire's bundled LOUDS + TokenArray binary dictionaries in `assets/`.
  * Mirrors the exact bit layout used in `louds_native.cpp` (`yomiChildrenRange`, `yomiGetTermId`,
@@ -33,7 +59,7 @@ class LoudsTripleDictionary(
     private val tangoLbsVec: SuccinctBitVector,
     private val tangoLabels: CharArray,
     private val tokenPosIndices: ShortArray,
-    private val tokenWordCosts: ShortArray,
+    private val tokenWordCosts: IntArray,
     private val tokenNodeIds: IntArray,
     private val tokenBvVec: SuccinctBitVector
 ) {
@@ -84,7 +110,7 @@ class LoudsTripleDictionary(
     }
 
     private fun tokensForTermId(termId: Int, yomi: String, limit: Int): List<DictHit> {
-        if (termId < 1) return emptyList()
+        if (termId < 1 || limit <= 0) return emptyList()
         val startSel0 = tokenBvVec.select0(termId)
         if (startSel0 < 0) return emptyList()
         val startRank = (startSel0 + 1) - termId
@@ -93,20 +119,27 @@ class LoudsTripleDictionary(
             tokenWordCosts.size,
             if (nextZero < 0) tokenWordCosts.size else startRank + (nextZero - startSel0 - 1)
         )
-        if (startRank >= endRank || startRank < 0) return emptyList()
-        val out = ArrayList<DictHit>(minOf(limit, endRank - startRank))
-        for (rank in startRank until endRank) {
+        val count = endRank - startRank
+        if (count <= 0 || startRank < 0) return emptyList()
+
+        val sortedRanks = Array<Int>(count) { startRank + it }
+        if (count > 1) {
+            sortedRanks.sortWith(compareBy { tokenWordCosts[it] })
+        }
+        val takeCount = minOf(limit, count)
+        val out = ArrayList<DictHit>(takeCount)
+        for (i in 0 until takeCount) {
+            val rank = sortedRanks[i]
             val surface = tangoGetLetter(tokenNodeIds[rank])
             if (surface.isNotEmpty()) {
                 out.add(
                     DictHit(
                         yomi = yomi,
                         surface = surface,
-                        cost = tokenWordCosts[rank].toInt(),
+                        cost = tokenWordCosts[rank],
                         posIndex = tokenPosIndices[rank]
                     )
                 )
-                if (out.size >= limit) break
             }
         }
         return out
@@ -216,11 +249,22 @@ class LoudsTripleDictionary(
                 Triple(lbs, isLeaf, labels)
             }
             val (posIndices, wordCosts, nodeIds, tokBv) = ObjectInputStream(BufferedInputStream(tokenStream)).use { ois ->
-                val pos = ois.readObject() as ShortArray
-                val costs = ois.readObject() as ShortArray
-                val nodes = ois.readObject() as IntArray
-                val bv = ois.readObject() as BitSet
-                Quad(pos, costs, nodes, bv)
+                val obj1 = ois.readObject() as ShortArray
+                val obj2 = ois.readObject()
+                val obj3 = ois.readObject()
+                if (obj3 is BitSet && obj2 is IntArray) {
+                    // 3-object token stream (e.g. english/token.dat.zip): (wordCosts, nodeIds, tokBv)
+                    val costs = IntArray(obj1.size) { obj1[it].toInt() }
+                    val pos = ShortArray(costs.size)
+                    Quad(pos, costs, obj2, obj3)
+                } else {
+                    // 4-object token stream (e.g. system/token.dat.zip): (posIndices, wordCosts, nodeIds, tokBv)
+                    val costsArr = obj2 as ShortArray
+                    val costs = IntArray(costsArr.size) { costsArr[it].toInt() }
+                    val nodes = obj3 as IntArray
+                    val bv = ois.readObject() as BitSet
+                    Quad(obj1, costs, nodes, bv)
+                }
             }
             return LoudsTripleDictionary(
                 yomiLbs = yLbs,
@@ -244,6 +288,12 @@ private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, v
 
 class SumireDictionaryStore(private val context: Context) {
     @Volatile var systemDict: LoudsTripleDictionary? = null
+        private set
+    @Volatile var posTable: PosTable? = null
+        private set
+    @Volatile var connectionMatrix: ConnectionMatrix.CostTable? = null
+        private set
+    @Volatile var englishDict: LoudsTripleDictionary? = null
         private set
     @Volatile var emojiDict: LoudsTripleDictionary? = null
         private set
@@ -277,7 +327,7 @@ class SumireDictionaryStore(private val context: Context) {
                     context.assets.open("emoji/token_emoji.dat"),
                 )
             }.onFailure { Log.w("SumireDict", "emoji load failed", it) }.getOrNull()
-            emojiGallery = emojiDict?.sampleAllSurfaces(240).orEmpty()
+            emojiGallery = emojiDict?.sampleAllSurfaces(1500).orEmpty()
         }
         if (emoticonDict == null) {
             emoticonDict = runCatching {
@@ -329,22 +379,79 @@ class SumireDictionaryStore(private val context: Context) {
     }
 
     suspend fun loadSystemDictionary() = withContext(Dispatchers.IO) {
-        if (systemDict != null) return@withContext
-        systemDict = runCatching {
-            openZipEntry("system/yomi.dat.zip").use { y ->
-                openZipEntry("system/tango.dat.zip").use { t ->
-                    openZipEntry("system/token.dat.zip").use { k ->
+        if (posTable == null) {
+            posTable = runCatching {
+                context.assets.open("pos_table.dat").use { PosTable.loadFromStream(it) }
+            }.onFailure { Log.w("SumireDict", "pos_table load failed", it) }.getOrNull()
+        }
+        if (connectionMatrix == null) {
+            connectionMatrix = runCatching {
+                openZipEntry("connectionId.dat.zip").use { loadDenseConnectionMatrix(it) }
+            }.onFailure { Log.w("SumireDict", "connectionId load failed", it) }.getOrNull()
+        }
+        if (systemDict == null) {
+            systemDict = runCatching {
+                openZipEntry("system/yomi.dat.zip").use { y ->
+                    openZipEntry("system/tango.dat.zip").use { t ->
+                        openZipEntry("system/token.dat.zip").use { k ->
+                            LoudsTripleDictionary.loadFromStreams(y, t, k)
+                        }
+                    }
+                }
+            }.onFailure { Log.w("SumireDict", "system dict load failed", it) }.getOrNull()
+        }
+        isSystemReady = systemDict != null
+    }
+
+    suspend fun loadEnglishDictionary() = withContext(Dispatchers.IO) {
+        if (englishDict != null) return@withContext
+        englishDict = runCatching {
+            openZipEntry("english/reading.dat.zip").use { y ->
+                context.assets.open("english/word.dat").use { t ->
+                    openZipEntry("english/token.dat.zip").use { k ->
                         LoudsTripleDictionary.loadFromStreams(y, t, k)
                     }
                 }
             }
-        }.onFailure { Log.w("SumireDict", "system dict load failed", it) }.getOrNull()
-        isSystemReady = systemDict != null
+        }.onFailure { Log.w("SumireDict", "english dict load failed", it) }.getOrNull()
     }
 
     private fun openZipEntry(assetPath: String): InputStream {
         val zis = ZipInputStream(BufferedInputStream(context.assets.open(assetPath)))
         zis.nextEntry
         return zis
+    }
+
+    companion object {
+        private const val MATRIX_DIM = 2672
+
+        fun loadDenseConnectionMatrix(input: InputStream): ConnectionMatrix.CostTable? {
+            val expectedShorts = MATRIX_DIM * MATRIX_DIM
+            val shorts = ShortArray(expectedShorts)
+            val buf = ByteArray(16384)
+            var shortIdx = 0
+            var carry = -1
+            while (shortIdx < expectedShorts) {
+                val read = input.read(buf)
+                if (read <= 0) break
+                var i = 0
+                if (carry >= 0) {
+                    shorts[shortIdx++] = ((carry shl 8) or (buf[0].toInt() and 0xFF)).toShort()
+                    carry = -1
+                    i = 1
+                }
+                while (i + 1 < read && shortIdx < expectedShorts) {
+                    val hi = buf[i].toInt() and 0xFF
+                    val lo = buf[i + 1].toInt() and 0xFF
+                    shorts[shortIdx++] = ((hi shl 8) or lo).toShort()
+                    i += 2
+                }
+                if (i < read) {
+                    carry = buf[i].toInt() and 0xFF
+                }
+            }
+            if (shortIdx != expectedShorts) return null
+            return ConnectionMatrix.fromShortArray(shorts, MATRIX_DIM)
+        }
     }
 }

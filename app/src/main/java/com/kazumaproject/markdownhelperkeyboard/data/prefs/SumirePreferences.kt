@@ -11,7 +11,11 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.mode.InputModeManager
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.position.KeyboardHorizontalAlignment
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.position.KeyboardPositionSpec
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.position.OneHandedMode
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.qwerty.QwertyAbcOffRomajiBehavior
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.qwerty.QwertyFlickUpMode
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.symbol.RecentSymbolEntry
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.symbol.RecentSymbolHistoryManager
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.theme.CustomThemeColorSlot
@@ -41,7 +45,8 @@ enum class KeyboardInputMode(val label: String, val shortLabel: String) {
 }
 
 enum class TenKeyInputStyle(val label: String) {
-    STANDARD_FIVE_WAY("標準5方向"),
+    STANDARD_FIVE_WAY("フリックのみ"),
+    TOGGLE_AND_FLICK("フリック＋トグル"),
     PETAL_RADIAL("花びら入力")
 }
 
@@ -59,9 +64,17 @@ data class SumireSettings(
     val tenKeyLeftKeyAction: TenKeyLeftKeyAction = TenKeyLeftKeyAction.NUMBER_PAD,
     val showToolbarModeChip: Boolean = true,
     val numberPadFullWidthDigits: Boolean = false,
+    val kanaFullWidthSpace: Boolean = true,
     val showQwertyNumberRow: Boolean = true,
     val qwertyAbcOffRomajiBehavior: QwertyAbcOffRomajiBehavior = QwertyAbcOffRomajiBehavior.HIDE,
+    val qwertyFlickUpMode: QwertyFlickUpMode = QwertyFlickUpMode.DIGIT_AND_SYMBOL,
+    val englishAutoCapitalize: Boolean = true,
+    val englishDoubleSpacePeriod: Boolean = true,
     val keyHeightDp: Float = 52f,
+    val keyboardBottomOffsetDp: Float = KeyboardPositionSpec.DEFAULT_BOTTOM_OFFSET_DP,
+    val keyboardSideMarginDp: Float = KeyboardPositionSpec.DEFAULT_SIDE_MARGIN_DP,
+    val keyboardHorizontalAlignment: KeyboardHorizontalAlignment = KeyboardHorizontalAlignment.CENTER,
+    val oneHandedMode: OneHandedMode = OneHandedMode.OFF,
     val flickSensitivityDp: Float = 30f,
     val touchOffsetXDp: Float = 0f,
     val touchOffsetYDp: Float = 0f,
@@ -70,12 +83,18 @@ data class SumireSettings(
     val deleteKeyFlickUp: Boolean = true,
     val deleteKeyFlickDown: Boolean = true,
     val showKeyPopup: Boolean = true,
+    val showFlickCrossGuide: Boolean = true,
     val hapticFeedback: Boolean = true,
+    val soundFeedback: Boolean = false,
+    val liveConversionEnabled: Boolean = false,
+    val nextWordPredictionEnabled: Boolean = true,
+    val kanaTypoCorrectionEnabled: Boolean = true,
     val showFormulaCandidates: Boolean = true,
     val showCalculationCandidates: Boolean = true,
     val showDateEraCandidates: Boolean = true,
     val showKanaDateTimeCandidates: Boolean = true,
     val showMarkdownToolbar: Boolean = true,
+    val candidateBarTwoRows: Boolean = false,
     val enableLearning: Boolean = true,
     val enableEmojiAndKaomoji: Boolean = true,
     val recentSymbols: List<RecentSymbolEntry> = emptyList()
@@ -93,9 +112,17 @@ class SumirePreferences(private val context: Context) {
         val TENKEY_LEFT_KEY_ACTION = stringPreferencesKey("tenkey_left_key_action_preference")
         val SHOW_TOOLBAR_MODE_CHIP = booleanPreferencesKey("show_toolbar_mode_chip_preference")
         val NUMBER_PAD_FULL_WIDTH_DIGITS = booleanPreferencesKey("number_pad_full_width_digits_preference")
+        val KANA_FULL_WIDTH_SPACE = booleanPreferencesKey("kana_full_width_space_preference")
         val SHOW_QWERTY_NUMBER_ROW = booleanPreferencesKey("show_qwerty_number_row_preference")
         val QWERTY_ABC_OFF_ROMAJI_BEHAVIOR = stringPreferencesKey("qwerty_abc_off_romaji_behavior_preference")
+        val QWERTY_FLICK_UP_MODE = stringPreferencesKey("qwerty_flick_up_mode_preference")
+        val ENGLISH_AUTO_CAPITALIZE = booleanPreferencesKey("english_auto_capitalize_preference")
+        val ENGLISH_DOUBLE_SPACE_PERIOD = booleanPreferencesKey("english_double_space_period_preference")
         val KEY_HEIGHT_DP = floatPreferencesKey("key_height_dp")
+        val KEYBOARD_BOTTOM_OFFSET_DP = floatPreferencesKey("keyboard_bottom_offset_dp_preference")
+        val KEYBOARD_SIDE_MARGIN_DP = floatPreferencesKey("keyboard_side_margin_dp_preference")
+        val KEYBOARD_HORIZONTAL_ALIGNMENT = stringPreferencesKey("keyboard_horizontal_alignment_preference")
+        val ONE_HANDED_MODE = stringPreferencesKey("one_handed_mode_preference")
         val FLICK_SENSITIVITY_DP = floatPreferencesKey("flick_sensitivity_dp")
         val TOUCH_OFFSET_X_DP = floatPreferencesKey("touch_offset_x_dp_preference")
         val TOUCH_OFFSET_Y_DP = floatPreferencesKey("touch_offset_y_dp_preference")
@@ -104,12 +131,18 @@ class SumirePreferences(private val context: Context) {
         val DELETE_KEY_FLICK_UP = booleanPreferencesKey("delete_key_flick_up_preference")
         val DELETE_KEY_FLICK_DOWN = booleanPreferencesKey("delete_key_flick_down_preference")
         val SHOW_KEY_POPUP = booleanPreferencesKey("show_key_popup")
+        val SHOW_FLICK_CROSS_GUIDE = booleanPreferencesKey("show_flick_cross_guide_preference")
         val HAPTIC_FEEDBACK = booleanPreferencesKey("haptic_feedback")
+        val SOUND_FEEDBACK = booleanPreferencesKey("sound_feedback_preference")
+        val LIVE_CONVERSION_ENABLED = booleanPreferencesKey("live_conversion_enabled_preference")
+        val NEXT_WORD_PREDICTION_ENABLED = booleanPreferencesKey("next_word_prediction_enabled_preference")
+        val KANA_TYPO_CORRECTION_ENABLED = booleanPreferencesKey("kana_typo_correction_enabled_preference")
         val SHOW_FORMULA_CANDIDATES = booleanPreferencesKey("show_formula_candidates")
         val SHOW_CALCULATION_CANDIDATES = booleanPreferencesKey("show_calculation_candidates")
         val SHOW_DATE_ERA_CANDIDATES = booleanPreferencesKey("show_date_era_candidates")
         val SHOW_KANA_DATETIME_CANDIDATES = booleanPreferencesKey("kana_datetime_candidate_enable_preference")
         val SHOW_MARKDOWN_TOOLBAR = booleanPreferencesKey("show_markdown_toolbar")
+        val CANDIDATE_BAR_TWO_ROWS = booleanPreferencesKey("candidate_bar_two_rows_preference")
         val ENABLE_LEARNING = booleanPreferencesKey("enable_learning")
         val ENABLE_EMOJI_KAOMOJI = booleanPreferencesKey("enable_emoji_kaomoji")
         val RECENT_SYMBOLS_JSON = stringPreferencesKey("recent_symbols_json_preference")
@@ -141,11 +174,29 @@ class SumirePreferences(private val context: Context) {
             } ?: TenKeyLeftKeyAction.NUMBER_PAD,
             showToolbarModeChip = prefs[Keys.SHOW_TOOLBAR_MODE_CHIP] ?: true,
             numberPadFullWidthDigits = prefs[Keys.NUMBER_PAD_FULL_WIDTH_DIGITS] ?: false,
+            kanaFullWidthSpace = prefs[Keys.KANA_FULL_WIDTH_SPACE] ?: true,
             showQwertyNumberRow = prefs[Keys.SHOW_QWERTY_NUMBER_ROW] ?: true,
             qwertyAbcOffRomajiBehavior = prefs[Keys.QWERTY_ABC_OFF_ROMAJI_BEHAVIOR]?.let { name ->
                 QwertyAbcOffRomajiBehavior.entries.firstOrNull { it.name == name }
             } ?: QwertyAbcOffRomajiBehavior.HIDE,
+            qwertyFlickUpMode = prefs[Keys.QWERTY_FLICK_UP_MODE]?.let { name ->
+                QwertyFlickUpMode.entries.firstOrNull { it.name == name }
+            } ?: QwertyFlickUpMode.DIGIT_AND_SYMBOL,
+            englishAutoCapitalize = prefs[Keys.ENGLISH_AUTO_CAPITALIZE] ?: true,
+            englishDoubleSpacePeriod = prefs[Keys.ENGLISH_DOUBLE_SPACE_PERIOD] ?: true,
             keyHeightDp = prefs[Keys.KEY_HEIGHT_DP] ?: 52f,
+            keyboardBottomOffsetDp = KeyboardPositionSpec.clampBottomOffsetDp(
+                prefs[Keys.KEYBOARD_BOTTOM_OFFSET_DP] ?: KeyboardPositionSpec.DEFAULT_BOTTOM_OFFSET_DP
+            ),
+            keyboardSideMarginDp = KeyboardPositionSpec.clampSideMarginDp(
+                prefs[Keys.KEYBOARD_SIDE_MARGIN_DP] ?: KeyboardPositionSpec.DEFAULT_SIDE_MARGIN_DP
+            ),
+            keyboardHorizontalAlignment = prefs[Keys.KEYBOARD_HORIZONTAL_ALIGNMENT]?.let { name ->
+                KeyboardHorizontalAlignment.entries.firstOrNull { it.name == name }
+            } ?: KeyboardHorizontalAlignment.CENTER,
+            oneHandedMode = prefs[Keys.ONE_HANDED_MODE]?.let { name ->
+                OneHandedMode.entries.firstOrNull { it.name == name }
+            } ?: OneHandedMode.OFF,
             flickSensitivityDp = prefs[Keys.FLICK_SENSITIVITY_DP] ?: 30f,
             touchOffsetXDp = TouchOffsetResolver.clampOffsetDp(prefs[Keys.TOUCH_OFFSET_X_DP] ?: 0f),
             touchOffsetYDp = TouchOffsetResolver.clampOffsetDp(prefs[Keys.TOUCH_OFFSET_Y_DP] ?: 0f),
@@ -154,12 +205,18 @@ class SumirePreferences(private val context: Context) {
             deleteKeyFlickUp = prefs[Keys.DELETE_KEY_FLICK_UP] ?: true,
             deleteKeyFlickDown = prefs[Keys.DELETE_KEY_FLICK_DOWN] ?: true,
             showKeyPopup = prefs[Keys.SHOW_KEY_POPUP] ?: true,
+            showFlickCrossGuide = prefs[Keys.SHOW_FLICK_CROSS_GUIDE] ?: true,
             hapticFeedback = prefs[Keys.HAPTIC_FEEDBACK] ?: true,
+            soundFeedback = prefs[Keys.SOUND_FEEDBACK] ?: false,
+            liveConversionEnabled = prefs[Keys.LIVE_CONVERSION_ENABLED] ?: false,
+            nextWordPredictionEnabled = prefs[Keys.NEXT_WORD_PREDICTION_ENABLED] ?: true,
+            kanaTypoCorrectionEnabled = prefs[Keys.KANA_TYPO_CORRECTION_ENABLED] ?: true,
             showFormulaCandidates = prefs[Keys.SHOW_FORMULA_CANDIDATES] ?: true,
             showCalculationCandidates = prefs[Keys.SHOW_CALCULATION_CANDIDATES] ?: true,
             showDateEraCandidates = prefs[Keys.SHOW_DATE_ERA_CANDIDATES] ?: true,
             showKanaDateTimeCandidates = prefs[Keys.SHOW_KANA_DATETIME_CANDIDATES] ?: true,
             showMarkdownToolbar = prefs[Keys.SHOW_MARKDOWN_TOOLBAR] ?: true,
+            candidateBarTwoRows = prefs[Keys.CANDIDATE_BAR_TWO_ROWS] ?: false,
             enableLearning = prefs[Keys.ENABLE_LEARNING] ?: true,
             enableEmojiAndKaomoji = prefs[Keys.ENABLE_EMOJI_KAOMOJI] ?: true,
             recentSymbols = RecentSymbolHistoryManager.decodeJson(prefs[Keys.RECENT_SYMBOLS_JSON]),
@@ -227,8 +284,41 @@ class SumirePreferences(private val context: Context) {
         context.sumireDataStore.edit { it[Keys.QWERTY_ABC_OFF_ROMAJI_BEHAVIOR] = behavior.name }
     }
 
+    suspend fun updateQwertyFlickUpMode(mode: QwertyFlickUpMode) {
+        context.sumireDataStore.edit { it[Keys.QWERTY_FLICK_UP_MODE] = mode.name }
+    }
+
     suspend fun updateKeyHeight(heightDp: Float) {
         context.sumireDataStore.edit { it[Keys.KEY_HEIGHT_DP] = heightDp.coerceIn(40f, 68f) }
+    }
+
+    suspend fun updateKeyboardBottomOffsetDp(offsetDp: Float) {
+        context.sumireDataStore.edit {
+            it[Keys.KEYBOARD_BOTTOM_OFFSET_DP] = KeyboardPositionSpec.clampBottomOffsetDp(offsetDp)
+        }
+    }
+
+    suspend fun updateKeyboardSideMarginDp(marginDp: Float) {
+        context.sumireDataStore.edit {
+            it[Keys.KEYBOARD_SIDE_MARGIN_DP] = KeyboardPositionSpec.clampSideMarginDp(marginDp)
+        }
+    }
+
+    suspend fun updateKeyboardHorizontalAlignment(alignment: KeyboardHorizontalAlignment) {
+        context.sumireDataStore.edit { it[Keys.KEYBOARD_HORIZONTAL_ALIGNMENT] = alignment.name }
+    }
+
+    suspend fun updateOneHandedMode(mode: OneHandedMode) {
+        context.sumireDataStore.edit { it[Keys.ONE_HANDED_MODE] = mode.name }
+    }
+
+    suspend fun resetKeyboardPosition() {
+        context.sumireDataStore.edit {
+            it[Keys.KEYBOARD_BOTTOM_OFFSET_DP] = KeyboardPositionSpec.DEFAULT_BOTTOM_OFFSET_DP
+            it[Keys.KEYBOARD_SIDE_MARGIN_DP] = KeyboardPositionSpec.DEFAULT_SIDE_MARGIN_DP
+            it[Keys.KEYBOARD_HORIZONTAL_ALIGNMENT] = KeyboardHorizontalAlignment.CENTER.name
+            it[Keys.ONE_HANDED_MODE] = OneHandedMode.OFF.name
+        }
     }
 
     suspend fun updateFlickSensitivity(sensitivityDp: Float) {
@@ -271,7 +361,14 @@ class SumirePreferences(private val context: Context) {
         context.sumireDataStore.edit { prefs ->
             when (keyName) {
                 "popup" -> prefs[Keys.SHOW_KEY_POPUP] = value
+                "flick_cross_guide" -> prefs[Keys.SHOW_FLICK_CROSS_GUIDE] = value
                 "haptic" -> prefs[Keys.HAPTIC_FEEDBACK] = value
+                "sound" -> prefs[Keys.SOUND_FEEDBACK] = value
+                "live_conversion" -> prefs[Keys.LIVE_CONVERSION_ENABLED] = value
+                "next_word_prediction" -> prefs[Keys.NEXT_WORD_PREDICTION_ENABLED] = value
+                "kana_typo_correction" -> prefs[Keys.KANA_TYPO_CORRECTION_ENABLED] = value
+                "english_auto_cap" -> prefs[Keys.ENGLISH_AUTO_CAPITALIZE] = value
+                "english_double_space" -> prefs[Keys.ENGLISH_DOUBLE_SPACE_PERIOD] = value
                 "delete_left" -> prefs[Keys.DELETE_KEY_FLICK_LEFT] = value
                 "delete_up" -> prefs[Keys.DELETE_KEY_FLICK_UP] = value
                 "delete_down" -> prefs[Keys.DELETE_KEY_FLICK_DOWN] = value
@@ -282,7 +379,9 @@ class SumirePreferences(private val context: Context) {
                 "markdown" -> prefs[Keys.SHOW_MARKDOWN_TOOLBAR] = value
                 "toolbar_mode_chip" -> prefs[Keys.SHOW_TOOLBAR_MODE_CHIP] = value
                 "numpad_fullwidth" -> prefs[Keys.NUMBER_PAD_FULL_WIDTH_DIGITS] = value
+                "kana_full_width_space" -> prefs[Keys.KANA_FULL_WIDTH_SPACE] = value
                 "qwerty_number_row" -> prefs[Keys.SHOW_QWERTY_NUMBER_ROW] = value
+                "candidate_two_rows" -> prefs[Keys.CANDIDATE_BAR_TWO_ROWS] = value
                 "learning" -> prefs[Keys.ENABLE_LEARNING] = value
                 "emoji" -> prefs[Keys.ENABLE_EMOJI_KAOMOJI] = value
             }

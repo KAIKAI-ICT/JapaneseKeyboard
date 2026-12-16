@@ -66,7 +66,11 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kazumaproject.markdownhelperkeyboard.BuildConfig
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.mode.InputModeManager
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.position.KeyboardHorizontalAlignment
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.position.KeyboardPositionSpec
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.position.OneHandedMode
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.qwerty.QwertyAbcOffRomajiBehavior
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.qwerty.QwertyFlickUpMode
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.theme.CustomThemeColorSlot
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.theme.CustomThemePaletteBuilder
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.theme.CustomThemeProfile
@@ -260,7 +264,9 @@ fun SettingsScreen(
 
                 Text("かな入力方式（12キー文字キー）", style = MaterialTheme.typography.bodyMedium)
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     TenKeyInputStyle.entries.forEach { style ->
@@ -273,10 +279,13 @@ fun SettingsScreen(
                     }
                 }
                 Text(
-                    text = if (settings.tenKeyInputStyle == TenKeyInputStyle.PETAL_RADIAL) {
-                        "上5方向の花びら＋下の修飾扇形（゛゜小）で1ストローク濁点・半濁点・小文字入力を行います"
-                    } else {
-                        "従来の5方向フリック入力を使用します"
+                    text = when (settings.tenKeyInputStyle) {
+                        TenKeyInputStyle.STANDARD_FIVE_WAY ->
+                            "従来の5方向フリック入力を使用します（連続タップでも同じ行の先頭文字を追加）"
+                        TenKeyInputStyle.TOGGLE_AND_FLICK ->
+                            "フリックに加えて、同じキーの連続タップ（あ→い→う→え→お）でも入力できます。「→」で次文字へ送れます"
+                        TenKeyInputStyle.PETAL_RADIAL ->
+                            "上5方向の花びら＋下の修飾扇形（゛゜小）で1ストローク濁点・半濁点・小文字入力を行います"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -341,6 +350,35 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
+                Text("QWERTY 上フリック入力", style = MaterialTheme.typography.bodyMedium)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    QwertyFlickUpMode.entries.forEach { flickUpMode ->
+                        FilterChip(
+                            selected = settings.qwertyFlickUpMode == flickUpMode,
+                            onClick = { viewModel.setQwertyFlickUpMode(flickUpMode) },
+                            label = { Text(flickUpMode.label) },
+                            modifier = Modifier.testTag("qwerty_flick_up_mode_${flickUpMode.name}")
+                        )
+                    }
+                }
+                Text(
+                    text = when (settings.qwertyFlickUpMode) {
+                        QwertyFlickUpMode.DIGIT_AND_SYMBOL ->
+                            "文字キーを上にフリックすると数字（q〜p→1〜0）や記号（a〜m→@#\$_&-+()*\"':;!?）を素早く入力します"
+                        QwertyFlickUpMode.UPPERCASE ->
+                            "英字キーを上にフリックすると1タップで大文字を入力します"
+                        QwertyFlickUpMode.OFF ->
+                            "QWERTY キーの上フリック補助を無効にします"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
                 Column {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -400,6 +438,168 @@ fun SettingsScreen(
                         modifier = Modifier.testTag("delete_long_flick_extra_slider")
                     )
                 }
+
+                HorizontalDivider()
+
+                val isDefaultPosition =
+                    settings.keyboardBottomOffsetDp == KeyboardPositionSpec.DEFAULT_BOTTOM_OFFSET_DP &&
+                        settings.keyboardSideMarginDp == KeyboardPositionSpec.DEFAULT_SIDE_MARGIN_DP &&
+                        settings.keyboardHorizontalAlignment == KeyboardHorizontalAlignment.CENTER
+                val posInsets = KeyboardPositionSpec.resolveInsets(
+                    bottomOffsetDp = settings.keyboardBottomOffsetDp,
+                    sideMarginDp = settings.keyboardSideMarginDp,
+                    alignment = settings.keyboardHorizontalAlignment
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("キーボード位置・余白（ジェスチャー対策）", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = "下端ジェスチャーや画面端の戻るジェスチャーとの誤爆を防ぎます",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    TextButton(
+                        onClick = { viewModel.resetKeyboardPosition() },
+                        enabled = !isDefaultPosition,
+                        modifier = Modifier.testTag("reset_keyboard_position_button")
+                    ) {
+                        Text("標準に戻す")
+                    }
+                }
+
+                // Live compact visual preview of keyboard clearance above the bottom gesture pill
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(74.dp)
+                ) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp, bottomStart = 4.dp, bottomEnd = 4.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .padding(
+                                    start = (6f + posInsets.startDp * 0.8f).dp,
+                                    end = (6f + posInsets.endDp * 0.8f).dp,
+                                    bottom = (10f + posInsets.bottomDp * 0.35f).dp
+                                )
+                                .height(26.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "キーボード表示領域",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 4.dp)
+                                .width(64.dp)
+                                .height(3.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f))
+                        )
+                    }
+                }
+
+                Column {
+                    val bottomInt = settings.keyboardBottomOffsetDp.roundToInt()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("下部の余白（持ち上げ高さ）", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            text = "$bottomInt dp",
+                            fontFamily = SumireMonoFont,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Slider(
+                        value = settings.keyboardBottomOffsetDp,
+                        onValueChange = {
+                            val stepped = ((it / 2f).roundToInt() * 2f)
+                            viewModel.setKeyboardBottomOffsetDp(stepped)
+                        },
+                        valueRange = KeyboardPositionSpec.MIN_BOTTOM_OFFSET_DP..KeyboardPositionSpec.MAX_BOTTOM_OFFSET_DP,
+                        steps = 39,
+                        modifier = Modifier.testTag("keyboard_bottom_offset_slider")
+                    )
+                }
+
+                Column {
+                    val sideInt = settings.keyboardSideMarginDp.roundToInt()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("左右の余白（端ジェスチャー回避）", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            text = "$sideInt dp",
+                            fontFamily = SumireMonoFont,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Slider(
+                        value = settings.keyboardSideMarginDp,
+                        onValueChange = {
+                            val stepped = ((it / 2f).roundToInt() * 2f)
+                            viewModel.setKeyboardSideMarginDp(stepped)
+                        },
+                        valueRange = KeyboardPositionSpec.MIN_SIDE_MARGIN_DP..KeyboardPositionSpec.MAX_SIDE_MARGIN_DP,
+                        steps = 19,
+                        modifier = Modifier.testTag("keyboard_side_margin_slider")
+                    )
+                }
+
+                Text("横方向の配置（左右余白設定時）", style = MaterialTheme.typography.bodyMedium)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    KeyboardHorizontalAlignment.entries.forEach { alignment ->
+                        FilterChip(
+                            selected = settings.keyboardHorizontalAlignment == alignment,
+                            onClick = { viewModel.setKeyboardHorizontalAlignment(alignment) },
+                            label = { Text(alignment.label) },
+                            modifier = Modifier.testTag("keyboard_alignment_${alignment.name}")
+                        )
+                    }
+                }
+
+                Text("片手モード", style = MaterialTheme.typography.bodyMedium)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OneHandedMode.entries.forEach { oneHanded ->
+                        FilterChip(
+                            selected = settings.oneHandedMode == oneHanded,
+                            onClick = { viewModel.setOneHandedMode(oneHanded) },
+                            label = { Text(oneHanded.label) },
+                            modifier = Modifier.testTag("one_handed_mode_${oneHanded.name}")
+                        )
+                    }
+                }
+                Text(
+                    text = "キーボードを片側に寄せ、反対側のガターから全幅復帰・左右反転を行えます（ツールバーのアイコンからも切替可能）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
 
                 HorizontalDivider()
 
@@ -492,11 +692,35 @@ fun SettingsScreen(
                 )
                 HorizontalDivider()
                 SettingSwitchRow(
+                    title = "テンキー十字フリックガイド",
+                    subtitle = "12キー・数字キー面の上下左右ヒントと十字フリック拡大ガイドを表示",
+                    checked = settings.showFlickCrossGuide,
+                    testTag = "switch_flick_cross_guide",
+                    onCheckedChange = { viewModel.setBoolSetting("flick_cross_guide", it) }
+                )
+                HorizontalDivider()
+                SettingSwitchRow(
                     title = "ハプティック振動",
                     subtitle = "キータップとフリック時の触覚フィードバック",
                     checked = settings.hapticFeedback,
                     testTag = "switch_haptic",
                     onCheckedChange = { viewModel.setBoolSetting("haptic", it) }
+                )
+                HorizontalDivider()
+                SettingSwitchRow(
+                    title = "キー入力音",
+                    subtitle = "キー押下・削除・空白・改行時のシステム効果音を再生",
+                    checked = settings.soundFeedback,
+                    testTag = "switch_sound",
+                    onCheckedChange = { viewModel.setBoolSetting("sound", it) }
+                )
+                HorizontalDivider()
+                SettingSwitchRow(
+                    title = "ライブ変換",
+                    subtitle = "文字入力中に最有力候補をリアルタイム変換表示（Enter で確定、変換キーで次候補）",
+                    checked = settings.liveConversionEnabled,
+                    testTag = "switch_live_conversion",
+                    onCheckedChange = { viewModel.setBoolSetting("live_conversion", it) }
                 )
                 HorizontalDivider()
                 SettingSwitchRow(
@@ -564,6 +788,14 @@ fun SettingsScreen(
                 )
                 HorizontalDivider()
                 SettingSwitchRow(
+                    title = "変換候補欄を2段で表示",
+                    subtitle = "候補を2行で並べて表示（下フリックで全画面拡張も利用できます）",
+                    checked = settings.candidateBarTwoRows,
+                    testTag = "switch_candidate_two_rows",
+                    onCheckedChange = { viewModel.setBoolSetting("candidate_two_rows", it) }
+                )
+                HorizontalDivider()
+                SettingSwitchRow(
                     title = "ツールバーのモード切替チップ表示",
                     subtitle = "アイドル時のツールバー左端「かな」等モードバッジを表示",
                     checked = settings.showToolbarModeChip,
@@ -588,11 +820,51 @@ fun SettingsScreen(
                 )
                 HorizontalDivider()
                 SettingSwitchRow(
+                    title = "かなモードの空白を全角にする",
+                    subtitle = "かな・ローマ字・50音モードの空白キーで全角スペース（　）を入力",
+                    checked = settings.kanaFullWidthSpace,
+                    testTag = "switch_kana_full_width_space",
+                    onCheckedChange = { viewModel.setBoolSetting("kana_full_width_space", it) }
+                )
+                HorizontalDivider()
+                SettingSwitchRow(
                     title = "変換学習機能",
                     subtitle = "選択した変換候補を端末内に記憶して順位を最適化",
                     checked = settings.enableLearning,
                     testTag = "switch_learning",
                     onCheckedChange = { viewModel.setBoolSetting("learning", it) }
+                )
+                HorizontalDivider()
+                SettingSwitchRow(
+                    title = "次単語・文脈予測",
+                    subtitle = "確定後の前文脈・バイグラム学習から次に続く語句を候補バーに予測表示",
+                    checked = settings.nextWordPredictionEnabled,
+                    testTag = "switch_next_word_prediction",
+                    onCheckedChange = { viewModel.setBoolSetting("next_word_prediction", it) }
+                )
+                HorizontalDivider()
+                SettingSwitchRow(
+                    title = "かな誤入力・濁点補正",
+                    subtitle = "隣接キー誤タップや濁点・半濁点抜けを補完して変換候補を提案",
+                    checked = settings.kanaTypoCorrectionEnabled,
+                    testTag = "switch_kana_typo_correction",
+                    onCheckedChange = { viewModel.setBoolSetting("kana_typo_correction", it) }
+                )
+                HorizontalDivider()
+                SettingSwitchRow(
+                    title = "英語入力の自動大文字化",
+                    subtitle = "ABC 配列で入力先頭や文末ピリオド後に自動で次の英字を大文字にします",
+                    checked = settings.englishAutoCapitalize,
+                    testTag = "switch_english_auto_cap",
+                    onCheckedChange = { viewModel.setBoolSetting("english_auto_cap", it) }
+                )
+                HorizontalDivider()
+                SettingSwitchRow(
+                    title = "英語スペース2連打で「. 」",
+                    subtitle = "ABC 配列で英単語直後に空白を2回続けて押すとピリオド＋空白に変換",
+                    checked = settings.englishDoubleSpacePeriod,
+                    testTag = "switch_english_double_space",
+                    onCheckedChange = { viewModel.setBoolSetting("english_double_space", it) }
                 )
                 HorizontalDivider()
                 SettingSwitchRow(

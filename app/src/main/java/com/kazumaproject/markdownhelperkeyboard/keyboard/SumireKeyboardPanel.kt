@@ -1,6 +1,8 @@
 package com.kazumaproject.markdownhelperkeyboard.keyboard
 
+import android.content.ClipboardManager
 import android.content.Context
+import android.media.AudioManager
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -14,10 +16,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -33,35 +40,60 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyHorizontalGrid
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.KeyboardReturn
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.automirrored.filled.LastPage
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.EmojiEmotions
+import androidx.compose.material.icons.filled.FirstPage
 import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.KeyboardCapslock
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.OpenInFull
+import androidx.compose.material.icons.filled.OpenWith
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.SpaceBar
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -72,6 +104,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
@@ -93,18 +128,26 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.kazumaproject.markdownhelperkeyboard.clipboard_history.database.ClipboardHistoryItem
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_CALCULATION
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_FORMULA_TEX
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_FORMULA_UNICODE
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_LEARNED_DICTIONARY
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_PARTIAL
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_USER_DICTIONARY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_USER_TEMPLATE
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.conversion.CandidateDisplaySpec
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.delete.KeyRepeatSpec
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.flick.DeleteKeyFlickStage
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.flick.DeleteKeyTwoStageDetector
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.mode.InputModeManager
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.numpad.NumberPadLayout
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.petal.PetalGestureResolver
@@ -112,13 +155,20 @@ import com.kazumaproject.markdownhelperkeyboard.custom_extensions.petal.PetalGes
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.petal.PetalKeyMaps
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.petal.PetalKeySpec
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.petal.PetalZone
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.position.KeyboardPositionSpec
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.position.OneHandedMode
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.qwerty.QwertyBottomKeyKind
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.qwerty.QwertyFlickSpec
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.qwerty.QwertyFlickUpMode
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.qwerty.QwertyLayoutSpec
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.qwerty.QwertySubMode
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.snippet.QuickSnippetCategory
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.snippet.QuickSnippetSpec
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.symbol.RecentSymbolEntry
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.symbol.SymbolCatalog
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.symbol.SymbolCategory
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.symbol.SymbolGenre
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.tenkey.TenKeyToggleEngine
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.touch.KeyHitBounds
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.touch.TouchOffsetResolver
 import com.kazumaproject.markdownhelperkeyboard.data.db.CustomKeySpec
@@ -188,10 +238,40 @@ fun SumireKeyboardPanel(
     val view = LocalView.current
     val context = LocalContext.current
 
-    fun haptic() {
+    val audioManager = remember(context) {
+        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }
+
+    fun playSound(effectType: Int = AudioManager.FX_KEYPRESS_STANDARD) {
+        if (settings.soundFeedback) {
+            runCatching { audioManager?.playSoundEffect(effectType) }
+        }
+    }
+
+    fun hapticOnly() {
         if (settings.hapticFeedback) {
             view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         }
+    }
+
+    fun haptic() {
+        hapticOnly()
+        playSound(AudioManager.FX_KEYPRESS_STANDARD)
+    }
+
+    fun hapticDelete() {
+        hapticOnly()
+        playSound(AudioManager.FX_KEYPRESS_DELETE)
+    }
+
+    fun hapticSpace() {
+        hapticOnly()
+        playSound(AudioManager.FX_KEYPRESS_SPACEBAR)
+    }
+
+    fun hapticReturn() {
+        hapticOnly()
+        playSound(AudioManager.FX_KEYPRESS_RETURN)
     }
 
     fun hapticStageEntry() {
@@ -204,138 +284,597 @@ fun SumireKeyboardPanel(
         if (settings.hapticFeedback) {
             performStrongDeleteHaptic(context, view)
         }
+        playSound(AudioManager.FX_KEYPRESS_DELETE)
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(palette.background)
-            .padding(bottom = 6.dp)
-            .testTag("sumire_keyboard_panel")
-    ) {
-        // 1. Candidate Strip OR Utility Toolbar
-        CandidateStripBar(
-            state = state,
-            settings = settings,
-            palette = palette,
-            onCandidateTap = { cand ->
-                haptic()
-                controller.onCandidateSelected(cand)
-            },
-            onClearComposing = {
-                haptic()
-                controller.clearComposing()
-            },
-            onToggleDrawer = { tab ->
-                haptic()
-                controller.toggleDrawer(tab)
-            },
-            onCycleMode = {
-                haptic()
-                controller.cycleMode()
-            },
-            onQuickMarkdown = { md ->
-                haptic()
-                controller.commitDirectText(md)
-            }
-        )
+    val resolvedPosition = KeyboardPositionSpec.resolveWithOneHanded(
+        bottomOffsetDp = settings.keyboardBottomOffsetDp,
+        sideMarginDp = settings.keyboardSideMarginDp,
+        alignment = settings.keyboardHorizontalAlignment,
+        oneHandedMode = state.oneHandedMode
+    )
 
-        // 2. Optional Emoji / Kaomoji / Symbol / Recent / Clipboard / Markdown Drawer
-        AnimatedVisibility(visible = state.isSymbolDrawerOpen) {
-            KeyboardUtilityDrawer(
-                state = state,
-                palette = palette,
-                onSelectTab = {
-                    haptic()
-                    controller.toggleDrawer(it)
-                },
-                onClose = {
-                    haptic()
-                    controller.toggleDrawer(null)
-                },
-                onCommitSymbol = { text, category ->
-                    haptic()
-                    controller.commitSymbolFromPicker(text, category)
-                },
-                onRemoveRecent = { text ->
-                    haptic()
-                    controller.removeRecentSymbol(text)
-                },
-                onClearRecent = {
-                    haptic()
-                    controller.clearRecentSymbols()
-                },
-                onCommitText = {
-                    haptic()
-                    controller.commitDirectText(it)
-                },
-                onCommitClipboard = {
-                    haptic()
-                    controller.commitClipboardItem(it)
-                },
-                onBackspace = {
-                    haptic()
-                    controller.onBackspace()
-                },
-                onEnter = {
-                    haptic()
-                    controller.onEnter()
-                }
-            )
+    var actionTargetCandidate by remember { mutableStateOf<Candidate?>(null) }
+    LaunchedEffect(state.candidates, state.fullComposingDisplay) {
+        if (actionTargetCandidate != null && state.candidates.isEmpty() && state.fullComposingDisplay.isEmpty()) {
+            actionTargetCandidate = null
         }
+    }
 
-        // 3. Main Keyboard Grid (when drawer is closed)
-        if (!state.isSymbolDrawerOpen) {
-            Spacer(modifier = Modifier.height(4.dp))
-            if (state.isNumberPadActive) {
-                NumberPadGrid(
+    val keyboardColumn: @Composable (Modifier) -> Unit = { colModifier ->
+        Column(modifier = colModifier) {
+            val showExpandedCandidates = state.isCandidateExpanded &&
+                !state.isSymbolDrawerOpen &&
+                (state.candidates.isNotEmpty() || state.fullComposingDisplay.isNotEmpty())
+
+            if (showExpandedCandidates) {
+                ExpandedCandidatePanel(
                     state = state,
                     settings = settings,
                     palette = palette,
-                    controller = controller,
-                    onHaptic = ::haptic,
-                    onStageEntryHaptic = ::hapticStageEntry,
-                    onStrongHaptic = ::hapticStrongDelete
+                    onCandidateTap = { cand ->
+                        haptic()
+                        controller.onCandidateSelected(cand)
+                    },
+                    onCandidateLongClick = { cand ->
+                        hapticStageEntry()
+                        actionTargetCandidate = cand
+                    },
+                    onCollapse = {
+                        haptic()
+                        controller.setCandidateExpanded(false)
+                    },
+                    onClearComposing = {
+                        hapticDelete()
+                        controller.clearComposing()
+                    },
+                    onConvertNext = {
+                        hapticSpace()
+                        controller.onSpaceOrConvert()
+                    },
+                    onEnter = {
+                        hapticReturn()
+                        controller.onEnter()
+                    }
                 )
             } else {
-                when (state.mode) {
-                    KeyboardInputMode.TENKEY_FLICK -> TenKeyFlickGrid(
+                if (state.snippetDraft.isActive && !state.isSymbolDrawerOpen) {
+                    SnippetDraftBanner(
                         state = state,
-                        settings = settings,
                         palette = palette,
-                        controller = controller,
-                        onHaptic = ::haptic,
-                        onStageEntryHaptic = ::hapticStageEntry,
-                        onStrongHaptic = ::hapticStrongDelete
+                        onSelectCategory = { cat ->
+                            haptic()
+                            controller.updateSnippetDraftCategory(cat)
+                        },
+                        onSave = {
+                            hapticReturn()
+                            controller.saveSnippetDraft()
+                        },
+                        onCancel = {
+                            hapticDelete()
+                            controller.cancelSnippetDraft()
+                        }
                     )
-                    KeyboardInputMode.QWERTY_ROMAJI,
-                    KeyboardInputMode.QWERTY_ENGLISH -> QwertyKeyboardGrid(
+                }
+
+                // 1. Candidate Strip OR Utility Toolbar
+                CandidateStripBar(
+                    state = state,
+                    settings = settings,
+                    palette = palette,
+                    onCandidateTap = { cand ->
+                        haptic()
+                        controller.onCandidateSelected(cand)
+                    },
+                    onCandidateLongClick = { cand ->
+                        hapticStageEntry()
+                        actionTargetCandidate = cand
+                    },
+                    onTailJumpHaptic = ::hapticStageEntry,
+                    onExpandCandidates = {
+                        haptic()
+                        controller.setCandidateExpanded(true)
+                    },
+                    onClearComposing = {
+                        hapticDelete()
+                        controller.clearComposing()
+                    },
+                    onToggleDrawer = { tab ->
+                        haptic()
+                        controller.toggleDrawer(tab)
+                    },
+                    onCycleMode = {
+                        haptic()
+                        controller.cycleMode()
+                    },
+                    onCycleOneHanded = {
+                        haptic()
+                        controller.cycleOneHandedMode()
+                    },
+                    onQuickMarkdown = { md ->
+                        haptic()
+                        controller.commitDirectText(md)
+                    },
+                    onUndoDelete = {
+                        controller.undoLastDelete(
+                            onNormalHaptic = ::hapticDelete,
+                            onStrongHaptic = ::hapticStrongDelete
+                        )
+                    },
+                    onUndoCommit = {
+                        haptic()
+                        controller.undoLastCommit()
+                    },
+                    onSelectNextWord = { word ->
+                        haptic()
+                        controller.onNextWordSelected(word)
+                    },
+                    onDismissNextWords = {
+                        controller.dismissNextWordSuggestions()
+                    }
+                )
+
+                // 2. Optional Emoji / Kaomoji / Symbol / Edit / Templates / Clipboard / Markdown Drawer
+                AnimatedVisibility(visible = state.isSymbolDrawerOpen) {
+                    KeyboardUtilityDrawer(
                         state = state,
-                        settings = settings,
                         palette = palette,
-                        controller = controller,
-                        onHaptic = ::haptic,
-                        onStageEntryHaptic = ::hapticStageEntry,
-                        onStrongHaptic = ::hapticStrongDelete
+                        onSelectTab = {
+                            haptic()
+                            controller.toggleDrawer(it)
+                        },
+                        onClose = {
+                            haptic()
+                            controller.toggleDrawer(null)
+                        },
+                        onCommitSymbol = { text, category ->
+                            haptic()
+                            controller.commitSymbolFromPicker(text, category)
+                        },
+                        onRemoveRecent = { text ->
+                            hapticStageEntry()
+                            controller.removeRecentSymbol(text)
+                        },
+                        onClearRecent = {
+                            hapticDelete()
+                            controller.clearRecentSymbols()
+                        },
+                        onCommitText = {
+                            haptic()
+                            controller.commitDirectText(it)
+                        },
+                        onCommitClipboard = {
+                            haptic()
+                            controller.commitClipboardItem(it)
+                        },
+                        onDeleteClipboard = {
+                            hapticStageEntry()
+                            controller.deleteClipboardItem(it)
+                        },
+                        onCaptureClipboardText = { clipText ->
+                            haptic()
+                            controller.addClipboardText(clipText)
+                        },
+                        onRegisterSnippet = { category, content ->
+                            haptic()
+                            controller.registerQuickSnippet(category = category, content = content)
+                        },
+                        onRegisterSnippetFromClipboardItem = { category, item ->
+                            haptic()
+                            controller.registerSnippetFromClipboardItem(category = category, item = item)
+                        },
+                        onStartSnippetDraft = { category ->
+                            haptic()
+                            controller.startSnippetDraft(category = category)
+                        },
+                        onDeleteTemplate = { id ->
+                            hapticStageEntry()
+                            controller.deleteUserTemplate(id)
+                        },
+                        onEditMoveCursor = { dx, dy, toStart, toEnd ->
+                            haptic()
+                            controller.onEditMoveCursor(
+                                deltaHorizontal = dx,
+                                deltaLines = dy,
+                                toStart = toStart,
+                                toEnd = toEnd
+                            )
+                        },
+                        onToggleEditSelection = {
+                            haptic()
+                            controller.toggleEditSelectionMode()
+                        },
+                        onEditSelectAll = {
+                            haptic()
+                            controller.onEditSelectAll()
+                        },
+                        onEditCopy = {
+                            haptic()
+                            controller.onEditCopy()
+                        },
+                        onEditCut = {
+                            hapticDelete()
+                            controller.onEditCut()
+                        },
+                        onEditPaste = {
+                            haptic()
+                            controller.onEditPaste()
+                        },
+                        onUndoCommit = {
+                            haptic()
+                            controller.undoLastCommit()
+                        },
+                        onUndoDelete = {
+                            controller.undoLastDelete(
+                                onNormalHaptic = ::hapticDelete,
+                                onStrongHaptic = ::hapticStrongDelete
+                            )
+                        },
+                        onBackspace = {
+                            hapticDelete()
+                            controller.onBackspace()
+                        },
+                        onEnter = {
+                            hapticReturn()
+                            controller.onEnter()
+                        }
                     )
-                    KeyboardInputMode.GOJUON -> GojuonKeyboardGrid(
-                        state = state,
-                        settings = settings,
+                }
+
+                // 3. Main Keyboard Grid (when drawer is closed)
+                if (!state.isSymbolDrawerOpen) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    if (state.isNumberPadActive) {
+                        NumberPadGrid(
+                            state = state,
+                            settings = settings,
+                            palette = palette,
+                            controller = controller,
+                            onHaptic = ::haptic,
+                            onDeleteHaptic = ::hapticDelete,
+                            onSpaceHaptic = ::hapticSpace,
+                            onReturnHaptic = ::hapticReturn,
+                            onStageEntryHaptic = ::hapticStageEntry,
+                            onStrongHaptic = ::hapticStrongDelete
+                        )
+                    } else {
+                        when (state.mode) {
+                            KeyboardInputMode.TENKEY_FLICK -> TenKeyFlickGrid(
+                                state = state,
+                                settings = settings,
+                                palette = palette,
+                                controller = controller,
+                                onHaptic = ::haptic,
+                                onDeleteHaptic = ::hapticDelete,
+                                onSpaceHaptic = ::hapticSpace,
+                                onReturnHaptic = ::hapticReturn,
+                                onStageEntryHaptic = ::hapticStageEntry,
+                                onStrongHaptic = ::hapticStrongDelete
+                            )
+                            KeyboardInputMode.QWERTY_ROMAJI,
+                            KeyboardInputMode.QWERTY_ENGLISH -> QwertyKeyboardGrid(
+                                state = state,
+                                settings = settings,
+                                palette = palette,
+                                controller = controller,
+                                onHaptic = ::haptic,
+                                onDeleteHaptic = ::hapticDelete,
+                                onSpaceHaptic = ::hapticSpace,
+                                onReturnHaptic = ::hapticReturn,
+                                onStageEntryHaptic = ::hapticStageEntry,
+                                onStrongHaptic = ::hapticStrongDelete
+                            )
+                            KeyboardInputMode.GOJUON -> GojuonKeyboardGrid(
+                                state = state,
+                                settings = settings,
+                                palette = palette,
+                                controller = controller,
+                                onHaptic = ::haptic,
+                                onDeleteHaptic = ::hapticDelete,
+                                onSpaceHaptic = ::hapticSpace,
+                                onReturnHaptic = ::hapticReturn,
+                                onStageEntryHaptic = ::hapticStageEntry,
+                                onStrongHaptic = ::hapticStrongDelete
+                            )
+                            KeyboardInputMode.CUSTOM -> CustomFreeFlickGrid(
+                                state = state,
+                                settings = settings,
+                                palette = palette,
+                                controller = controller,
+                                onHaptic = ::haptic,
+                                onDeleteHaptic = ::hapticDelete,
+                                onSpaceHaptic = ::hapticSpace,
+                                onReturnHaptic = ::hapticReturn,
+                                onStageEntryHaptic = ::hapticStageEntry,
+                                onStrongHaptic = ::hapticStrongDelete
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(palette.background)
+            .padding(
+                start = resolvedPosition.outerInsets.startDp.dp,
+                end = resolvedPosition.outerInsets.endDp.dp,
+                bottom = resolvedPosition.outerInsets.bottomDp.dp
+            )
+            .testTag("sumire_keyboard_panel")
+    ) {
+        if (resolvedPosition.isOneHanded) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom
+            ) {
+                if (state.oneHandedMode == OneHandedMode.RIGHT) {
+                    OneHandedSideGutter(
+                        widthDp = resolvedPosition.gutterWidthDp,
                         palette = palette,
-                        controller = controller,
-                        onHaptic = ::haptic,
-                        onStageEntryHaptic = ::hapticStageEntry,
-                        onStrongHaptic = ::hapticStrongDelete
+                        onExitOneHanded = {
+                            haptic()
+                            controller.setOneHandedMode(OneHandedMode.OFF)
+                        },
+                        onFlipOneHanded = {
+                            haptic()
+                            controller.flipOneHandedMode()
+                        }
                     )
-                    KeyboardInputMode.CUSTOM -> CustomFreeFlickGrid(
-                        state = state,
-                        settings = settings,
+                }
+                keyboardColumn(Modifier.weight(1f))
+                if (state.oneHandedMode == OneHandedMode.LEFT) {
+                    OneHandedSideGutter(
+                        widthDp = resolvedPosition.gutterWidthDp,
                         palette = palette,
-                        controller = controller,
-                        onHaptic = ::haptic,
-                        onStageEntryHaptic = ::hapticStageEntry,
-                        onStrongHaptic = ::hapticStrongDelete
+                        onExitOneHanded = {
+                            haptic()
+                            controller.setOneHandedMode(OneHandedMode.OFF)
+                        },
+                        onFlipOneHanded = {
+                            haptic()
+                            controller.flipOneHandedMode()
+                        }
                     )
+                }
+            }
+        } else {
+            keyboardColumn(Modifier.fillMaxWidth())
+        }
+
+        val targetCandidate = actionTargetCandidate
+        if (targetCandidate != null) {
+            CandidateLongPressActionOverlay(
+                candidate = targetCandidate,
+                palette = palette,
+                onCommit = {
+                    haptic()
+                    controller.onCandidateSelected(targetCandidate)
+                    actionTargetCandidate = null
+                },
+                onDeleteLearned = {
+                    hapticStrongDelete()
+                    controller.deleteLearnedCandidate(targetCandidate)
+                    actionTargetCandidate = null
+                },
+                onPinCandidate = {
+                    haptic()
+                    controller.pinCandidateToTop(targetCandidate)
+                    actionTargetCandidate = null
+                },
+                onDismiss = {
+                    actionTargetCandidate = null
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun OneHandedSideGutter(
+    widthDp: Float,
+    palette: KeyboardSkinPalette,
+    onExitOneHanded: () -> Unit,
+    onFlipOneHanded: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .width(widthDp.dp)
+            .padding(vertical = 12.dp)
+            .testTag("one_handed_side_gutter"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Surface(
+            color = palette.specialKeyBg,
+            shape = CircleShape,
+            border = androidx.compose.foundation.BorderStroke(0.8.dp, palette.border),
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onExitOneHanded)
+                .testTag("one_handed_full_width_button")
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Default.OpenInFull,
+                    contentDescription = "全幅キーボードに戻す",
+                    tint = palette.keyText,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+
+        Surface(
+            color = palette.specialKeyBg,
+            shape = CircleShape,
+            border = androidx.compose.foundation.BorderStroke(0.8.dp, palette.border),
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onFlipOneHanded)
+                .testTag("one_handed_flip_button")
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Default.SwapHoriz,
+                    contentDescription = "片手モードの左右を反転",
+                    tint = palette.keyText,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BoxScope.CandidateLongPressActionOverlay(
+    candidate: Candidate,
+    palette: KeyboardSkinPalette,
+    onCommit: () -> Unit,
+    onDeleteLearned: () -> Unit,
+    onPinCandidate: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val isLearned = candidate.type == CANDIDATE_TYPE_LEARNED_DICTIONARY
+    val canPin = !isLearned && candidate.type != CANDIDATE_TYPE_PARTIAL
+    Box(
+        modifier = Modifier
+            .matchParentSize()
+            .zIndex(50f)
+            .background(Color.Black.copy(alpha = 0.45f))
+            .clickable(onClick = onDismiss)
+            .testTag("candidate_action_overlay"),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            color = palette.candidateBarBg,
+            shape = RoundedCornerShape(16.dp),
+            shadowElevation = 10.dp,
+            border = androidx.compose.foundation.BorderStroke(1.dp, palette.border),
+            modifier = Modifier
+                .padding(horizontal = 24.dp)
+                .widthIn(min = 240.dp, max = 340.dp)
+                .clickable(enabled = false, onClick = {})
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = candidate.string,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.keyText,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
+                val subtitle = buildString {
+                    candidate.yomi?.takeIf { it.isNotBlank() }?.let { append("よみ: $it") }
+                    if (isLearned) {
+                        if (isNotEmpty()) append(" ・ ")
+                        append("学習済み候補")
+                    }
+                }
+                if (subtitle.isNotEmpty()) {
+                    Text(
+                        text = subtitle,
+                        fontSize = 12.sp,
+                        color = palette.subText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        color = palette.accentBg,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .clickable(onClick = onCommit)
+                            .testTag("candidate_action_commit")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "確定",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.accentText
+                            )
+                        }
+                    }
+
+                    if (isLearned) {
+                        Surface(
+                            color = palette.specialKeyBg,
+                            shape = RoundedCornerShape(10.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFD32F2F).copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .clickable(onClick = onDeleteLearned)
+                                .testTag("candidate_action_delete_learned")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "学習から削除",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFFD32F2F)
+                                )
+                            }
+                        }
+                    } else if (canPin) {
+                        Surface(
+                            color = palette.specialKeyBg,
+                            shape = RoundedCornerShape(10.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, palette.border),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .clickable(onClick = onPinCandidate)
+                                .testTag("candidate_action_pin")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "先頭に固定",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.keyText
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        color = palette.keyBg,
+                        shape = RoundedCornerShape(10.dp),
+                        border = androidx.compose.foundation.BorderStroke(0.8.dp, palette.border),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .clickable(onClick = onDismiss)
+                            .testTag("candidate_action_cancel")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "閉じる",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = palette.subText
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -348,82 +887,332 @@ private fun CandidateStripBar(
     settings: SumireSettings,
     palette: KeyboardSkinPalette,
     onCandidateTap: (Candidate) -> Unit,
+    onCandidateLongClick: (Candidate) -> Unit,
+    onTailJumpHaptic: () -> Unit,
+    onExpandCandidates: () -> Unit,
     onClearComposing: () -> Unit,
     onToggleDrawer: (DrawerTab) -> Unit,
     onCycleMode: () -> Unit,
-    onQuickMarkdown: (String) -> Unit
+    onCycleOneHanded: () -> Unit,
+    onQuickMarkdown: (String) -> Unit,
+    onUndoDelete: () -> Unit,
+    onUndoCommit: () -> Unit,
+    onSelectNextWord: (String) -> Unit,
+    onDismissNextWords: () -> Unit
 ) {
+    val hasComposingContent = state.candidates.isNotEmpty() || state.fullComposingDisplay.isNotEmpty()
+    val density = LocalDensity.current
+    val expandThresholdPx = with(density) { CandidateDisplaySpec.EXPAND_FLICK_THRESHOLD_DP.dp.toPx() }
+    val tailJumpThresholdPx = with(density) { CandidateDisplaySpec.TAIL_JUMP_SWIPE_THRESHOLD_DP.dp.toPx() }
+    val latestHasContent by rememberUpdatedState(hasComposingContent)
+    val latestIsExpanded by rememberUpdatedState(state.isCandidateExpanded)
+    val latestOnExpand by rememberUpdatedState(onExpandCandidates)
+    val latestCandidateCount by rememberUpdatedState(state.candidates.size)
+    val latestOnTailJumpHaptic by rememberUpdatedState(onTailJumpHaptic)
+    val stripScope = rememberCoroutineScope()
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(palette.candidateBarBg)
             .border(0.5.dp, palette.border)
+            .then(
+                if (hasComposingContent) {
+                    Modifier.pointerInput(Unit) {
+                        var cumulativeDy = 0f
+                        var triggered = false
+                        detectVerticalDragGestures(
+                            onDragStart = {
+                                cumulativeDy = 0f
+                                triggered = false
+                            },
+                            onVerticalDrag = { _, dragAmount ->
+                                cumulativeDy += dragAmount
+                                if (!triggered && CandidateDisplaySpec.shouldExpandOnDrag(
+                                        cumulativeDragY = cumulativeDy,
+                                        thresholdPx = expandThresholdPx,
+                                        hasCandidatesOrComposing = latestHasContent,
+                                        isAlreadyExpanded = latestIsExpanded
+                                    )
+                                ) {
+                                    triggered = true
+                                    latestOnExpand()
+                                }
+                            }
+                        )
+                    }
+                } else {
+                    Modifier
+                }
+            )
     ) {
-        if (state.candidates.isNotEmpty() || state.fullComposingDisplay.isNotEmpty()) {
+        if (hasComposingContent) {
+            val barHeight = CandidateDisplaySpec.barHeightDp(settings.candidateBarTwoRows).dp
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
+                    .height(barHeight)
                     .padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                LazyRow(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    contentPadding = PaddingValues(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    itemsIndexed(state.candidates) { idx, cand ->
-                        val selected = idx == state.selectedCandidateIndex
-                        val badge = candidateBadgeLabel(cand)
-                        Surface(
-                            color = if (selected) palette.accentBg else palette.keyBg,
-                            shape = RoundedCornerShape(10.dp),
-                            border = androidx.compose.foundation.BorderStroke(
-                                1.dp,
-                                if (selected) palette.accentBg else palette.border
-                            ),
-                            modifier = Modifier
-                                .height(36.dp)
-                                .clickable { onCandidateTap(cand) }
-                                .testTag("candidate_chip_$idx")
+                if (state.isSegmentAdjusted) {
+                    Surface(
+                        color = palette.specialKeyBg,
+                        shape = RoundedCornerShape(8.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, palette.accentBg),
+                        modifier = Modifier
+                            .padding(end = 4.dp)
+                            .height(34.dp)
+                            .testTag("conversion_segment_indicator")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                if (badge != null) {
-                                    Text(
-                                        text = badge,
-                                        fontSize = 10.sp,
-                                        fontFamily = SumireMonoFont,
-                                        color = if (selected) palette.accentText.copy(alpha = 0.85f) else palette.accentBg,
-                                        fontWeight = FontWeight.Bold
-                                    )
+                            Text(
+                                text = state.activeConversionReading,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.accentBg,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = "｜${state.remainingConversionReading}",
+                                fontSize = 12.sp,
+                                color = palette.subText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 56.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (settings.candidateBarTwoRows) {
+                    val candidateGridState = rememberLazyGridState()
+                    val twoRowTailJumpConnection = remember(candidateGridState, tailJumpThresholdPx) {
+                        var unconsumedRightPx = 0f
+                        var triggered = false
+                        object : NestedScrollConnection {
+                            override fun onPostScroll(
+                                consumed: Offset,
+                                available: Offset,
+                                source: NestedScrollSource
+                            ): Offset {
+                                if (source == NestedScrollSource.UserInput) {
+                                    val isAtStart = candidateGridState.firstVisibleItemIndex == 0 &&
+                                        candidateGridState.firstVisibleItemScrollOffset == 0
+                                    if (available.x > 0f && isAtStart) {
+                                        unconsumedRightPx += available.x
+                                        val count = latestCandidateCount
+                                        if (CandidateDisplaySpec.shouldJumpToTailOnRightSwipe(
+                                                unconsumedRightPx = unconsumedRightPx,
+                                                thresholdPx = tailJumpThresholdPx,
+                                                isAtStart = true,
+                                                candidateCount = count,
+                                                alreadyTriggered = triggered
+                                            )
+                                        ) {
+                                            triggered = true
+                                            latestOnTailJumpHaptic()
+                                            stripScope.launch {
+                                                candidateGridState.animateScrollToItem((count - 1).coerceAtLeast(0))
+                                            }
+                                        }
+                                    } else if (available.x < 0f || consumed.x != 0f) {
+                                        unconsumedRightPx = 0f
+                                        triggered = false
+                                    }
                                 }
-                                Text(
-                                    text = cand.string,
-                                    fontSize = 15.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (selected) palette.accentText else palette.keyText,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                return Offset.Zero
+                            }
+
+                            override suspend fun onPreFling(available: Velocity): Velocity {
+                                unconsumedRightPx = 0f
+                                triggered = false
+                                return Velocity.Zero
+                            }
+                        }
+                    }
+                    LaunchedEffect(state.selectedCandidateIndex, state.isConverting, state.candidates) {
+                        val idx = state.selectedCandidateIndex
+                        if (state.candidates.isNotEmpty() && idx in state.candidates.indices) {
+                            val layoutInfo = candidateGridState.layoutInfo
+                            val targetItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == idx }
+                            val outOfView = targetItem == null ||
+                                targetItem.offset.x < layoutInfo.viewportStartOffset ||
+                                targetItem.offset.x + targetItem.size.width > layoutInfo.viewportEndOffset
+                            if (outOfView || (idx == 0 && candidateGridState.firstVisibleItemIndex > 0)) {
+                                candidateGridState.animateScrollToItem(idx)
+                            }
+                        }
+                    }
+                    LazyHorizontalGrid(
+                        rows = GridCells.Fixed(2),
+                        state = candidateGridState,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxSize()
+                            .nestedScroll(twoRowTailJumpConnection)
+                            .testTag("candidate_two_row_grid"),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
+                    ) {
+                        gridItemsIndexed(state.candidates) { idx, cand ->
+                            Box(contentAlignment = Alignment.CenterStart) {
+                                CandidateChip(
+                                    candidate = cand,
+                                    index = idx,
+                                    selected = idx == state.selectedCandidateIndex,
+                                    palette = palette,
+                                    onClick = { onCandidateTap(cand) },
+                                    onLongClick = { onCandidateLongClick(cand) }
                                 )
                             }
                         }
                     }
+                } else {
+                    val candidateListState = rememberLazyListState()
+                    val singleRowTailJumpConnection = remember(candidateListState, tailJumpThresholdPx) {
+                        var unconsumedRightPx = 0f
+                        var triggered = false
+                        object : NestedScrollConnection {
+                            override fun onPostScroll(
+                                consumed: Offset,
+                                available: Offset,
+                                source: NestedScrollSource
+                            ): Offset {
+                                if (source == NestedScrollSource.UserInput) {
+                                    val isAtStart = candidateListState.firstVisibleItemIndex == 0 &&
+                                        candidateListState.firstVisibleItemScrollOffset == 0
+                                    if (available.x > 0f && isAtStart) {
+                                        unconsumedRightPx += available.x
+                                        val count = latestCandidateCount
+                                        if (CandidateDisplaySpec.shouldJumpToTailOnRightSwipe(
+                                                unconsumedRightPx = unconsumedRightPx,
+                                                thresholdPx = tailJumpThresholdPx,
+                                                isAtStart = true,
+                                                candidateCount = count,
+                                                alreadyTriggered = triggered
+                                            )
+                                        ) {
+                                            triggered = true
+                                            latestOnTailJumpHaptic()
+                                            stripScope.launch {
+                                                candidateListState.animateScrollToItem((count - 1).coerceAtLeast(0))
+                                            }
+                                        }
+                                    } else if (available.x < 0f || consumed.x != 0f) {
+                                        unconsumedRightPx = 0f
+                                        triggered = false
+                                    }
+                                }
+                                return Offset.Zero
+                            }
+
+                            override suspend fun onPreFling(available: Velocity): Velocity {
+                                unconsumedRightPx = 0f
+                                triggered = false
+                                return Velocity.Zero
+                            }
+                        }
+                    }
+                    LaunchedEffect(state.selectedCandidateIndex, state.isConverting, state.candidates) {
+                        val idx = state.selectedCandidateIndex
+                        if (state.candidates.isNotEmpty() && idx in state.candidates.indices) {
+                            val layoutInfo = candidateListState.layoutInfo
+                            val targetItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == idx }
+                            val outOfView = targetItem == null ||
+                                targetItem.offset < layoutInfo.viewportStartOffset ||
+                                targetItem.offset + targetItem.size > layoutInfo.viewportEndOffset
+                            if (outOfView || (idx == 0 && candidateListState.firstVisibleItemIndex > 0)) {
+                                candidateListState.animateScrollToItem(idx)
+                            }
+                        }
+                    }
+                    LazyRow(
+                        state = candidateListState,
+                        modifier = Modifier
+                            .weight(1f)
+                            .nestedScroll(singleRowTailJumpConnection)
+                            .testTag("candidate_single_row_list"),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        contentPadding = PaddingValues(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        itemsIndexed(state.candidates) { idx, cand ->
+                            CandidateChip(
+                                candidate = cand,
+                                index = idx,
+                                selected = idx == state.selectedCandidateIndex,
+                                palette = palette,
+                                onClick = { onCandidateTap(cand) },
+                                onLongClick = { onCandidateLongClick(cand) }
+                            )
+                        }
+                    }
                 }
-                IconButton(
-                    onClick = onClearComposing,
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "Clear composing",
-                        tint = palette.subText,
-                        modifier = Modifier.size(18.dp)
-                    )
+
+                if (settings.candidateBarTwoRows) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        IconButton(
+                            onClick = onExpandCandidates,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .testTag("candidate_expand_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.KeyboardArrowDown,
+                                contentDescription = "Expand candidates",
+                                tint = palette.subText,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = onClearComposing,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .testTag("candidate_clear_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Clear composing",
+                                tint = palette.subText,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
+                } else {
+                    IconButton(
+                        onClick = onExpandCandidates,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("candidate_expand_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowDown,
+                            contentDescription = "Expand candidates",
+                            tint = palette.subText,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onClearComposing,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("candidate_clear_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Clear composing",
+                            tint = palette.subText,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
         } else {
@@ -465,7 +1254,58 @@ private fun CandidateStripBar(
                     }
                 }
 
-                if (settings.showMarkdownToolbar) {
+                if (state.nextWordSuggestions.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState())
+                            .testTag("next_word_prediction_bar"),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "予測:",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.accentBg
+                        )
+                        state.nextWordSuggestions.forEachIndexed { idx, nextWord ->
+                            Surface(
+                                color = palette.keyBg,
+                                shape = RoundedCornerShape(8.dp),
+                                border = androidx.compose.foundation.BorderStroke(0.8.dp, palette.accentBg.copy(alpha = 0.5f)),
+                                modifier = Modifier
+                                    .clickable { onSelectNextWord(nextWord) }
+                                    .testTag("next_word_chip_$idx")
+                            ) {
+                                Text(
+                                    text = nextWord,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = palette.keyText,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .clickable(onClick = onDismissNextWords)
+                                .testTag("next_word_dismiss_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "次単語予測を閉じる",
+                                tint = palette.subText,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                } else if (settings.showMarkdownToolbar) {
                     Row(
                         modifier = Modifier
                             .weight(1f)
@@ -500,26 +1340,442 @@ private fun CandidateStripBar(
                     Spacer(modifier = Modifier.weight(1f))
                 }
 
+                if (state.canUndoCommit) {
+                    Surface(
+                        color = palette.accentBg.copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(8.dp),
+                        border = androidx.compose.foundation.BorderStroke(0.8.dp, palette.accentBg.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .clickable(onClick = onUndoCommit)
+                            .testTag("toolbar_undo_commit_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Undo,
+                                contentDescription = "変換確定を取り消す",
+                                tint = palette.accentBg,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "確定戻す",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.accentBg
+                            )
+                        }
+                    }
+                } else if (state.canUndoDelete) {
+                    Surface(
+                        color = palette.accentBg.copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(8.dp),
+                        border = androidx.compose.foundation.BorderStroke(0.8.dp, palette.accentBg.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .clickable(onClick = onUndoDelete)
+                            .testTag("toolbar_undo_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Undo,
+                                contentDescription = "Undo delete",
+                                tint = palette.accentBg,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "戻す",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.accentBg
+                            )
+                        }
+                    }
+                }
+
+                val oneHandedActive = state.oneHandedMode != OneHandedMode.OFF
+                Box(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(if (oneHandedActive) palette.accentBg.copy(alpha = 0.16f) else Color.Transparent)
+                        .clickable { onCycleOneHanded() }
+                        .testTag("toolbar_one_handed_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AspectRatio,
+                        contentDescription = "片手モード切替",
+                        tint = if (oneHandedActive) palette.accentBg else palette.keyText,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                IconButton(
+                    onClick = { onToggleDrawer(DrawerTab.EDIT) },
+                    modifier = Modifier.minimumInteractiveComponentSize().size(36.dp).testTag("toolbar_edit_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.OpenWith,
+                        contentDescription = "カーソル・編集パネル",
+                        tint = if (state.isSymbolDrawerOpen && state.activeDrawerTab == DrawerTab.EDIT) palette.accentBg else palette.keyText,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                IconButton(
+                    onClick = { onToggleDrawer(DrawerTab.TEMPLATES) },
+                    modifier = Modifier.minimumInteractiveComponentSize().size(36.dp).testTag("toolbar_templates_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.BookmarkBorder,
+                        contentDescription = "Quick templates",
+                        tint = palette.keyText,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
                 IconButton(
                     onClick = { onToggleDrawer(DrawerTab.EMOJI) },
-                    modifier = Modifier.size(38.dp).testTag("toolbar_emoji_button")
+                    modifier = Modifier.minimumInteractiveComponentSize().size(36.dp).testTag("toolbar_emoji_button")
                 ) {
                     Icon(
                         imageVector = Icons.Default.EmojiEmotions,
                         contentDescription = "Emoji and symbols",
                         tint = palette.keyText,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                 }
                 IconButton(
                     onClick = { onToggleDrawer(DrawerTab.CLIPBOARD) },
-                    modifier = Modifier.size(38.dp).testTag("toolbar_clipboard_button")
+                    modifier = Modifier.minimumInteractiveComponentSize().size(36.dp).testTag("toolbar_clipboard_button")
                 ) {
                     Icon(
                         imageVector = Icons.Default.ContentPaste,
                         contentDescription = "Clipboard history",
                         tint = palette.keyText,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun CandidateChip(
+    candidate: Candidate,
+    index: Int,
+    selected: Boolean,
+    palette: KeyboardSkinPalette,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit = {}
+) {
+    val badge = candidateBadgeLabel(candidate)
+    Surface(
+        color = if (selected) palette.accentBg else palette.keyBg,
+        shape = RoundedCornerShape(10.dp),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            if (selected) palette.accentBg else palette.border
+        ),
+        modifier = modifier
+            .height(36.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+            .testTag("candidate_chip_$index")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (badge != null) {
+                Text(
+                    text = badge,
+                    fontSize = 10.sp,
+                    fontFamily = SumireMonoFont,
+                    color = if (selected) palette.accentText.copy(alpha = 0.85f) else palette.accentBg,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Text(
+                text = candidate.string,
+                fontSize = 15.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (selected) palette.accentText else palette.keyText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun ExpandedCandidatePanel(
+    state: KeyboardUiState,
+    settings: SumireSettings,
+    palette: KeyboardSkinPalette,
+    onCandidateTap: (Candidate) -> Unit,
+    onCandidateLongClick: (Candidate) -> Unit,
+    onCollapse: () -> Unit,
+    onClearComposing: () -> Unit,
+    onConvertNext: () -> Unit,
+    onEnter: () -> Unit
+) {
+    val totalHeight = CandidateDisplaySpec.expandedPanelHeightDp(
+        keyHeightDp = settings.keyHeightDp,
+        twoRowEnabled = settings.candidateBarTwoRows
+    ).dp
+    val density = LocalDensity.current
+    val collapseThresholdPx = with(density) { CandidateDisplaySpec.COLLAPSE_FLICK_THRESHOLD_DP.dp.toPx() }
+    val latestOnCollapse by rememberUpdatedState(onCollapse)
+
+    val gridState = rememberLazyGridState()
+    LaunchedEffect(state.selectedCandidateIndex, state.isConverting, state.candidates) {
+        val idx = state.selectedCandidateIndex
+        if (state.candidates.isNotEmpty() && idx in state.candidates.indices) {
+            val layoutInfo = gridState.layoutInfo
+            val targetItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == idx }
+            val outOfView = targetItem == null ||
+                targetItem.offset.y < layoutInfo.viewportStartOffset ||
+                targetItem.offset.y + targetItem.size.height > layoutInfo.viewportEndOffset
+            if (outOfView || (idx == 0 && gridState.firstVisibleItemIndex > 0)) {
+                gridState.animateScrollToItem(idx)
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(totalHeight)
+            .background(palette.candidateBarBg)
+            .testTag("expanded_candidate_panel")
+    ) {
+        // Header: composing reading + count + up-flick / tap to collapse
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(42.dp)
+                .background(palette.background.copy(alpha = 0.6f))
+                .border(0.5.dp, palette.border)
+                .pointerInput(Unit) {
+                    var cumulativeDy = 0f
+                    var triggered = false
+                    detectVerticalDragGestures(
+                        onDragStart = {
+                            cumulativeDy = 0f
+                            triggered = false
+                        },
+                        onVerticalDrag = { _, dragAmount ->
+                            cumulativeDy += dragAmount
+                            if (!triggered && CandidateDisplaySpec.shouldCollapseOnDrag(
+                                    cumulativeDragY = cumulativeDy,
+                                    thresholdPx = collapseThresholdPx,
+                                    isExpanded = true
+                                )
+                            ) {
+                                triggered = true
+                                latestOnCollapse()
+                            }
+                        }
+                    )
+                }
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (state.isSegmentAdjusted) {
+                Surface(
+                    color = palette.specialKeyBg,
+                    shape = RoundedCornerShape(8.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, palette.accentBg)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = state.activeConversionReading,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.accentBg,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = "｜${state.remainingConversionReading}",
+                            fontSize = 12.sp,
+                            color = palette.subText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            } else {
+                Text(
+                    text = state.fullComposingDisplay,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.keyText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+            }
+            Text(
+                text = "${state.candidates.size}件",
+                fontSize = 11.sp,
+                color = palette.subText,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(
+                onClick = onCollapse,
+                modifier = Modifier
+                    .size(36.dp)
+                    .testTag("candidate_collapse_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.KeyboardArrowUp,
+                    contentDescription = "Collapse candidates",
+                    tint = palette.keyText,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            IconButton(
+                onClick = onClearComposing,
+                modifier = Modifier
+                    .size(36.dp)
+                    .testTag("expanded_candidate_clear_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Clear composing",
+                    tint = palette.subText,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        // Scrollable multi-column candidate grid over keyboard area
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(CandidateDisplaySpec.EXPANDED_GRID_COLUMNS),
+            state = gridState,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            contentPadding = PaddingValues(vertical = 8.dp)
+        ) {
+            gridItemsIndexed(
+                items = state.candidates,
+                span = { _, cand ->
+                    GridItemSpan(
+                        CandidateDisplaySpec.gridSpanForText(
+                            cand.string,
+                            CandidateDisplaySpec.EXPANDED_GRID_COLUMNS
+                        )
+                    )
+                }
+            ) { idx, cand ->
+                CandidateChip(
+                    candidate = cand,
+                    index = idx,
+                    selected = idx == state.selectedCandidateIndex,
+                    palette = palette,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { onCandidateTap(cand) },
+                    onLongClick = { onCandidateLongClick(cand) }
+                )
+            }
+        }
+
+        // Bottom quick bar to return, cycle, or commit
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(44.dp)
+                .background(palette.background)
+                .border(0.5.dp, palette.border)
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                color = palette.specialKeyBg,
+                shape = RoundedCornerShape(10.dp),
+                border = androidx.compose.foundation.BorderStroke(0.8.dp, palette.border),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(36.dp)
+                    .clickable(onClick = onCollapse)
+                    .testTag("expanded_candidate_back_button")
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.KeyboardArrowUp,
+                        contentDescription = null,
+                        tint = palette.keyText,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "キーボード",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = palette.keyText
+                    )
+                }
+            }
+            Surface(
+                color = palette.specialKeyBg,
+                shape = RoundedCornerShape(10.dp),
+                border = androidx.compose.foundation.BorderStroke(0.8.dp, palette.border),
+                modifier = Modifier
+                    .weight(0.9f)
+                    .height(36.dp)
+                    .clickable(onClick = onConvertNext)
+                    .testTag("expanded_candidate_convert_button")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "変換",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = palette.keyText
+                    )
+                }
+            }
+            Surface(
+                color = palette.accentBg,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .weight(0.9f)
+                    .height(36.dp)
+                    .clickable(onClick = onEnter)
+                    .testTag("expanded_candidate_enter_button")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "確定",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.accentText
                     )
                 }
             }
@@ -534,6 +1790,7 @@ private fun candidateBadgeLabel(cand: Candidate): String? = when (cand.type) {
     CANDIDATE_TYPE_USER_TEMPLATE -> "定型"
     CANDIDATE_TYPE_USER_DICTIONARY -> "辞書"
     CANDIDATE_TYPE_LEARNED_DICTIONARY -> "学習"
+    CANDIDATE_TYPE_PARTIAL -> "一部"
     else -> cand.presentation?.label
 }
 
@@ -719,12 +1976,15 @@ private fun TenKeyFlickGrid(
     palette: KeyboardSkinPalette,
     controller: KeyboardController,
     onHaptic: () -> Unit,
+    onDeleteHaptic: () -> Unit,
+    onSpaceHaptic: () -> Unit,
+    onReturnHaptic: () -> Unit,
     onStageEntryHaptic: () -> Unit,
     onStrongHaptic: () -> Unit
 ) {
     val rowH = settings.keyHeightDp.dp
     val isPetalMode = settings.tenKeyInputStyle == TenKeyInputStyle.PETAL_RADIAL
-    val activePetalKeys = remember { mutableStateMapOf<String, Int>() }
+    val activePopupKeys = remember { mutableStateMapOf<String, Int>() }
 
     KeyboardTouchSurface(settings = settings) { registry ->
         Column(
@@ -738,24 +1998,14 @@ private fun TenKeyFlickGrid(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .zIndex(if (activePetalKeys.containsValue(rowIdx)) 30f else 0f),
+                        .zIndex(if (activePopupKeys.containsValue(rowIdx)) 30f else 0f),
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     // Left Utility Key
                     when (rowIdx) {
-                        0 -> ActionKey(
-                            keyId = "tenkey_left_0",
-                            registry = registry,
-                            label = "←",
-                            palette = palette,
-                            height = rowH,
-                            modifier = Modifier.weight(0.85f),
-                            icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                            contentDesc = "Move cursor left"
-                        ) { onHaptic(); controller.moveCursor(-1) }
-                        1 -> if (settings.tenKeyLeftKeyAction == TenKeyLeftKeyAction.NUMBER_PAD) {
+                        0 -> if (settings.tenKeyLeftKeyAction == TenKeyLeftKeyAction.NUMBER_PAD) {
                             ActionKey(
-                                keyId = "tenkey_left_1",
+                                keyId = "tenkey_left_0",
                                 registry = registry,
                                 label = "123",
                                 palette = palette,
@@ -768,7 +2018,7 @@ private fun TenKeyFlickGrid(
                         } else {
                             val nextModeLabel = InputModeManager.modeSwitchLabel(state.mode, state.enabledModes)
                             ActionKey(
-                                keyId = "tenkey_left_1",
+                                keyId = "tenkey_left_0",
                                 registry = registry,
                                 label = nextModeLabel,
                                 palette = palette,
@@ -779,6 +2029,17 @@ private fun TenKeyFlickGrid(
                                 contentDesc = "Cycle keyboard mode to $nextModeLabel"
                             ) { onHaptic(); controller.cycleMode() }
                         }
+                        1 -> ActionKey(
+                            keyId = "tenkey_left_1",
+                            registry = registry,
+                            label = "←",
+                            palette = palette,
+                            height = rowH,
+                            modifier = Modifier.weight(0.85f),
+                            icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            contentDesc = "Move cursor left",
+                            repeatOnHold = true
+                        ) { onHaptic(); controller.moveCursor(-1) }
                         else -> ActionKey(
                             keyId = "tenkey_left_2",
                             registry = registry,
@@ -790,7 +2051,7 @@ private fun TenKeyFlickGrid(
                         ) { onHaptic(); controller.toggleDrawer(DrawerTab.EMOJI) }
                     }
 
-                    // 3 Character Keys (Standard 5-way Flick OR Radial Petal)
+                    // 3 Character Keys (Standard 5-way Flick, Toggle+Flick, OR Radial Petal)
                     rowKeys.forEachIndexed { colIdx, keyModel ->
                         if (isPetalMode) {
                             val petalId = "tenkey_petal_${rowIdx}_$colIdx"
@@ -803,8 +2064,8 @@ private fun TenKeyFlickGrid(
                                 height = rowH,
                                 modifier = Modifier.weight(1f),
                                 onActiveChanged = { active ->
-                                    if (active) activePetalKeys[petalId] = rowIdx
-                                    else activePetalKeys.remove(petalId)
+                                    if (active) activePopupKeys[petalId] = rowIdx
+                                    else activePopupKeys.remove(petalId)
                                 },
                                 onStageEntryHaptic = onStageEntryHaptic,
                                 onCommitChar = { ch ->
@@ -813,18 +2074,38 @@ private fun TenKeyFlickGrid(
                                 }
                             )
                         } else {
+                            val flickId = "tenkey_flick_${rowIdx}_$colIdx"
+                            val toggleSeq = remember(keyModel) {
+                                TenKeyToggleEngine.buildCycleSequence(
+                                    center = keyModel.center,
+                                    left = keyModel.left,
+                                    up = keyModel.up,
+                                    right = keyModel.right,
+                                    down = keyModel.down
+                                )
+                            }
                             FlickKeyButton(
-                                keyId = "tenkey_flick_${rowIdx}_$colIdx",
+                                keyId = flickId,
                                 registry = registry,
                                 model = keyModel,
                                 settings = settings,
                                 palette = palette,
                                 height = rowH,
                                 modifier = Modifier.weight(1f),
-                                onCommitChar = { ch ->
+                                onActiveChanged = { active ->
+                                    if (active) activePopupKeys[flickId] = rowIdx
+                                    else activePopupKeys.remove(flickId)
+                                },
+                                onInputResult = { ch, isFlick ->
                                     onHaptic()
-                                    controller.onTenKeyCharacter(ch)
-                                }
+                                    controller.onTenKeyInput(
+                                        keyId = flickId,
+                                        toggleSequence = toggleSeq,
+                                        flickChar = ch,
+                                        isFlick = isFlick
+                                    )
+                                },
+                                onCommitChar = {}
                             )
                         }
                     }
@@ -840,7 +2121,7 @@ private fun TenKeyFlickGrid(
                             height = rowH,
                             modifier = Modifier.weight(0.95f),
                             controller = controller,
-                            onNormalHaptic = onHaptic,
+                            onNormalHaptic = onDeleteHaptic,
                             onStageEntryHaptic = onStageEntryHaptic,
                             onStrongHaptic = onStrongHaptic
                         )
@@ -852,7 +2133,8 @@ private fun TenKeyFlickGrid(
                             height = rowH,
                             modifier = Modifier.weight(0.95f),
                             icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDesc = "Move cursor right"
+                            contentDesc = "Move cursor right",
+                            repeatOnHold = true
                         ) { onHaptic(); controller.moveCursor(1) }
                         else -> ActionKey(
                             keyId = "tenkey_right_2",
@@ -863,7 +2145,7 @@ private fun TenKeyFlickGrid(
                             modifier = Modifier.weight(0.95f),
                             icon = if (state.fullComposingDisplay.isEmpty()) Icons.Default.SpaceBar else null,
                             contentDesc = "Convert or Space"
-                        ) { onHaptic(); controller.onSpaceOrConvert() }
+                        ) { onSpaceHaptic(); controller.onSpaceOrConvert() }
                     }
                 }
             }
@@ -872,7 +2154,7 @@ private fun TenKeyFlickGrid(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .zIndex(if (activePetalKeys.containsValue(3)) 30f else 0f),
+                    .zIndex(if (activePopupKeys.containsValue(3)) 30f else 0f),
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 val englishEnabled = KeyboardInputMode.QWERTY_ENGLISH in state.enabledModes
@@ -898,15 +2180,18 @@ private fun TenKeyFlickGrid(
                     }
                 }
 
+                val showUndoCommitOnDakuten = state.composingReading.isEmpty() && state.canUndoCommit
                 ActionKey(
                     keyId = "tenkey_r3_dakuten",
                     registry = registry,
-                    label = "゛゜小",
+                    label = if (showUndoCommitOnDakuten) "戻す" else "゛゜小",
                     palette = palette,
                     height = rowH,
                     modifier = Modifier.weight(1f),
-                    isSpecial = false,
-                    contentDesc = "Dakuten or small kana"
+                    isSpecial = showUndoCommitOnDakuten,
+                    isAccent = false,
+                    fontSize = if (showUndoCommitOnDakuten) 13.sp else 13.sp,
+                    contentDesc = if (showUndoCommitOnDakuten) "変換確定を取り消す" else "Dakuten or small kana"
                 ) { onHaptic(); controller.onDakutenCycle() }
 
                 if (isPetalMode) {
@@ -919,8 +2204,8 @@ private fun TenKeyFlickGrid(
                         height = rowH,
                         modifier = Modifier.weight(1f),
                         onActiveChanged = { active ->
-                            if (active) activePetalKeys["tenkey_r3_wa_petal"] = 3
-                            else activePetalKeys.remove("tenkey_r3_wa_petal")
+                            if (active) activePopupKeys["tenkey_r3_wa_petal"] = 3
+                            else activePopupKeys.remove("tenkey_r3_wa_petal")
                         },
                         onStageEntryHaptic = onStageEntryHaptic,
                         onCommitChar = { ch ->
@@ -938,8 +2223,8 @@ private fun TenKeyFlickGrid(
                         height = rowH,
                         modifier = Modifier.weight(1f),
                         onActiveChanged = { active ->
-                            if (active) activePetalKeys["tenkey_r3_punct_petal"] = 3
-                            else activePetalKeys.remove("tenkey_r3_punct_petal")
+                            if (active) activePopupKeys["tenkey_r3_punct_petal"] = 3
+                            else activePopupKeys.remove("tenkey_r3_punct_petal")
                         },
                         onStageEntryHaptic = onStageEntryHaptic,
                         onCommitChar = { ch ->
@@ -948,32 +2233,56 @@ private fun TenKeyFlickGrid(
                         }
                     )
                 } else {
+                    val waModel = remember { FlickKeyModel("わ", "わ", "を", "ん", "ー", "〜", "をんー") }
+                    val waSeq = remember { TenKeyToggleEngine.buildCycleSequence("わ", "を", "ん", "ー", "〜") }
                     FlickKeyButton(
                         keyId = "tenkey_r3_wa",
                         registry = registry,
-                        model = FlickKeyModel("わ", "わ", "を", "ん", "ー", "〜", "をんー"),
+                        model = waModel,
                         settings = settings,
                         palette = palette,
                         height = rowH,
                         modifier = Modifier.weight(1f),
-                        onCommitChar = { ch ->
+                        onActiveChanged = { active ->
+                            if (active) activePopupKeys["tenkey_r3_wa"] = 3
+                            else activePopupKeys.remove("tenkey_r3_wa")
+                        },
+                        onInputResult = { ch, isFlick ->
                             onHaptic()
-                            controller.onTenKeyCharacter(ch)
-                        }
+                            controller.onTenKeyInput(
+                                keyId = "tenkey_r3_wa",
+                                toggleSequence = waSeq,
+                                flickChar = ch,
+                                isFlick = isFlick
+                            )
+                        },
+                        onCommitChar = {}
                     )
 
+                    val punctModel = remember { FlickKeyModel("、。", "、", "。", "？", "！", "・", "。?!") }
+                    val punctSeq = remember { TenKeyToggleEngine.buildCycleSequence("、", "。", "？", "！", "・") }
                     FlickKeyButton(
                         keyId = "tenkey_r3_punct",
                         registry = registry,
-                        model = FlickKeyModel("、。", "、", "。", "？", "！", "・", "。?!"),
+                        model = punctModel,
                         settings = settings,
                         palette = palette,
                         height = rowH,
                         modifier = Modifier.weight(1f),
-                        onCommitChar = { ch ->
+                        onActiveChanged = { active ->
+                            if (active) activePopupKeys["tenkey_r3_punct"] = 3
+                            else activePopupKeys.remove("tenkey_r3_punct")
+                        },
+                        onInputResult = { ch, isFlick ->
                             onHaptic()
-                            controller.onTenKeyCharacter(ch)
-                        }
+                            controller.onTenKeyInput(
+                                keyId = "tenkey_r3_punct",
+                                toggleSequence = punctSeq,
+                                flickChar = ch,
+                                isFlick = isFlick
+                            )
+                        },
+                        onCommitChar = {}
                     )
                 }
 
@@ -987,7 +2296,7 @@ private fun TenKeyFlickGrid(
                     isAccent = true,
                     icon = Icons.AutoMirrored.Filled.KeyboardReturn,
                     contentDesc = "Commit or Enter"
-                ) { onHaptic(); controller.onEnter() }
+                ) { onReturnHaptic(); controller.onEnter() }
             }
         }
     }
@@ -1000,11 +2309,15 @@ private fun NumberPadGrid(
     palette: KeyboardSkinPalette,
     controller: KeyboardController,
     onHaptic: () -> Unit,
+    onDeleteHaptic: () -> Unit,
+    onSpaceHaptic: () -> Unit,
+    onReturnHaptic: () -> Unit,
     onStageEntryHaptic: () -> Unit,
     onStrongHaptic: () -> Unit
 ) {
     val rowH = settings.keyHeightDp.dp
     val fullWidth = state.numberPadFullWidthDigits
+    val activeFlickKeys = remember { mutableStateMapOf<String, Int>() }
 
     KeyboardTouchSurface(settings = settings) { registry ->
         Column(
@@ -1016,23 +2329,15 @@ private fun NumberPadGrid(
         ) {
             NumberPadLayout.ROWS.forEachIndexed { rowIdx, rowSpecs ->
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .zIndex(if (activeFlickKeys.containsValue(rowIdx)) 30f else 0f),
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     // Left utility column
                     when (rowIdx) {
                         0 -> ActionKey(
                             keyId = "numpad_left_0",
-                            registry = registry,
-                            label = "←",
-                            palette = palette,
-                            height = rowH,
-                            modifier = Modifier.weight(0.85f),
-                            icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                            contentDesc = "Move cursor left"
-                        ) { onHaptic(); controller.moveCursor(-1) }
-                        1 -> ActionKey(
-                            keyId = "numpad_left_1",
                             registry = registry,
                             label = state.mode.shortLabel,
                             palette = palette,
@@ -1042,6 +2347,17 @@ private fun NumberPadGrid(
                                 .testTag("numpad_return_button"),
                             contentDesc = "Return to ${state.mode.label}"
                         ) { onHaptic(); controller.setNumberPadActive(false) }
+                        1 -> ActionKey(
+                            keyId = "numpad_left_1",
+                            registry = registry,
+                            label = "←",
+                            palette = palette,
+                            height = rowH,
+                            modifier = Modifier.weight(0.85f),
+                            icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            contentDesc = "Move cursor left",
+                            repeatOnHold = true
+                        ) { onHaptic(); controller.moveCursor(-1) }
                         2 -> ActionKey(
                             keyId = "numpad_left_2",
                             registry = registry,
@@ -1076,14 +2392,19 @@ private fun NumberPadGrid(
                             down = NumberPadLayout.formatOutput(spec.down, fullWidth),
                             subHint = spec.subHint
                         )
+                        val keyId = "numpad_key_${spec.id}"
                         FlickKeyButton(
-                            keyId = "numpad_key_${spec.id}",
+                            keyId = keyId,
                             registry = registry,
                             model = model,
                             settings = settings,
                             palette = palette,
                             height = rowH,
                             modifier = Modifier.weight(1f),
+                            onActiveChanged = { active ->
+                                if (active) activeFlickKeys[keyId] = rowIdx
+                                else activeFlickKeys.remove(keyId)
+                            },
                             onCommitChar = { ch ->
                                 onHaptic()
                                 controller.commitDirectText(ch)
@@ -1102,7 +2423,7 @@ private fun NumberPadGrid(
                             height = rowH,
                             modifier = Modifier.weight(0.95f),
                             controller = controller,
-                            onNormalHaptic = onHaptic,
+                            onNormalHaptic = onDeleteHaptic,
                             onStageEntryHaptic = onStageEntryHaptic,
                             onStrongHaptic = onStrongHaptic
                         )
@@ -1114,7 +2435,8 @@ private fun NumberPadGrid(
                             height = rowH,
                             modifier = Modifier.weight(0.95f),
                             icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDesc = "Move cursor right"
+                            contentDesc = "Move cursor right",
+                            repeatOnHold = true
                         ) { onHaptic(); controller.moveCursor(1) }
                         2 -> ActionKey(
                             keyId = "numpad_right_2",
@@ -1125,7 +2447,7 @@ private fun NumberPadGrid(
                             modifier = Modifier.weight(0.95f),
                             icon = Icons.Default.SpaceBar,
                             contentDesc = "Space"
-                        ) { onHaptic(); controller.onSpaceOrConvert() }
+                        ) { onSpaceHaptic(); controller.onSpaceOrConvert() }
                         else -> ActionKey(
                             keyId = "numpad_right_3",
                             registry = registry,
@@ -1136,7 +2458,7 @@ private fun NumberPadGrid(
                             isAccent = true,
                             icon = Icons.AutoMirrored.Filled.KeyboardReturn,
                             contentDesc = "Enter"
-                        ) { onHaptic(); controller.onEnter() }
+                        ) { onReturnHaptic(); controller.onEnter() }
                     }
                 }
             }
@@ -1375,8 +2697,9 @@ private fun PetalRadialOverlay(
                 }
             }
 
-            // Center circle (updates dynamically per modifier stage, e.g. た -> っ)
+            // Center circle (base center on stage 0; next-stage char for active vowel on modifier stages, e.g. ぱ / ぷ / っ)
             val centerSelected = gestureState.activeZone == PetalZone.CENTER
+            val centerLabel = spec.centerCharFor(gestureState.stageIndex, gestureState.selectedVowelIndex)
             Surface(
                 color = if (centerSelected) palette.accentBg else palette.keyBg,
                 shape = CircleShape,
@@ -1391,7 +2714,7 @@ private fun PetalRadialOverlay(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Text(
-                        text = layout.center,
+                        text = centerLabel,
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
                         color = if (centerSelected) palette.accentText else palette.keyText
@@ -1401,6 +2724,7 @@ private fun PetalRadialOverlay(
 
             // Bottom wide modifier sector pill (゛゜小)
             val modSelected = gestureState.activeZone == PetalZone.MODIFIER_SECTOR
+            val modPreview = spec.modifierPreviewChar(gestureState.stageIndex, gestureState.selectedVowelIndex)
             val modOffsetY = with(density) { 54.dp.roundToPx() }
             Surface(
                 color = if (modSelected) palette.accentBg else palette.specialKeyBg,
@@ -1422,7 +2746,7 @@ private fun PetalRadialOverlay(
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Text(
-                        text = if (spec.supportsModifierCycle) "゛゜小" else "取消",
+                        text = if (spec.supportsModifierCycle && modPreview != null) "$modPreview ゛゜小" else "取消",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = when {
@@ -1464,16 +2788,20 @@ private fun FlickKeyButton(
     palette: KeyboardSkinPalette,
     height: androidx.compose.ui.unit.Dp,
     modifier: Modifier = Modifier,
+    onActiveChanged: (Boolean) -> Unit = {},
+    onInputResult: ((char: String, isFlick: Boolean) -> Unit)? = null,
     onCommitChar: (String) -> Unit
 ) {
     val density = LocalDensity.current
     val thresholdPx = with(density) { settings.flickSensitivityDp.dp.toPx() }
     var activeDir by remember { mutableStateOf<FlickDirection?>(null) }
+    val hasDirections = model.left.isNotEmpty() || model.up.isNotEmpty() ||
+        model.right.isNotEmpty() || model.down.isNotEmpty()
 
     Box(
         modifier = modifier
             .height(height)
-            .zIndex(if (activeDir != null) 10f else 0f)
+            .zIndex(if (activeDir != null) 30f else 0f)
     ) {
         val isPressed = activeDir != null
         Box(
@@ -1485,69 +2813,214 @@ private fun FlickKeyButton(
                 .registerSurfaceKey(
                     registry = registry,
                     keyId = keyId,
-                    onDown = { activeDir = FlickDirection.CENTER },
+                    onDown = {
+                        activeDir = FlickDirection.CENTER
+                        onActiveChanged(true)
+                    },
                     onMove = { dx, dy -> activeDir = resolveFlickDir(dx, dy, thresholdPx) },
                     onUp = { dx, dy ->
                         val dir = resolveFlickDir(dx, dy, thresholdPx)
                         activeDir = null
-                        onCommitChar(model.charFor(dir))
+                        onActiveChanged(false)
+                        val ch = model.charFor(dir)
+                        val isFlick = dir != FlickDirection.CENTER
+                        if (onInputResult != null) {
+                            onInputResult(ch, isFlick)
+                        } else {
+                            onCommitChar(ch)
+                        }
                     },
-                    onCancel = { activeDir = null }
+                    onCancel = {
+                        activeDir = null
+                        onActiveChanged(false)
+                    }
                 )
                 .semantics(mergeDescendants = true) {
                     contentDescription = model.label
                     onClick {
-                        onCommitChar(model.center)
+                        if (onInputResult != null) {
+                            onInputResult(model.center, false)
+                        } else {
+                            onCommitChar(model.center)
+                        }
                         true
                     }
                 }
                 .testTag("flick_key_${model.label}"),
             contentAlignment = Alignment.Center
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = model.label,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = palette.keyText
-                )
-                if (model.subHint.isNotEmpty()) {
+            if (settings.showFlickCrossGuide && hasDirections) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                ) {
+                    if (model.up.isNotEmpty()) {
+                        Text(
+                            text = model.up,
+                            fontSize = 8.sp,
+                            lineHeight = 9.sp,
+                            color = palette.subText.copy(alpha = 0.72f),
+                            maxLines = 1,
+                            modifier = Modifier.align(Alignment.TopCenter)
+                        )
+                    }
+                    if (model.left.isNotEmpty()) {
+                        Text(
+                            text = model.left,
+                            fontSize = 8.sp,
+                            lineHeight = 9.sp,
+                            color = palette.subText.copy(alpha = 0.72f),
+                            maxLines = 1,
+                            modifier = Modifier.align(Alignment.CenterStart)
+                        )
+                    }
                     Text(
-                        text = model.subHint,
-                        fontSize = 9.sp,
-                        color = palette.subText,
-                        maxLines = 1
+                        text = model.label,
+                        fontSize = if (height < 46.dp || model.label.length >= 2) 15.sp else 18.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = palette.keyText,
+                        maxLines = 1,
+                        modifier = Modifier.align(Alignment.Center)
                     )
+                    if (model.right.isNotEmpty()) {
+                        Text(
+                            text = model.right,
+                            fontSize = 8.sp,
+                            lineHeight = 9.sp,
+                            color = palette.subText.copy(alpha = 0.72f),
+                            maxLines = 1,
+                            modifier = Modifier.align(Alignment.CenterEnd)
+                        )
+                    }
+                    if (model.down.isNotEmpty()) {
+                        Text(
+                            text = model.down,
+                            fontSize = 8.sp,
+                            lineHeight = 9.sp,
+                            color = palette.subText.copy(alpha = 0.72f),
+                            maxLines = 1,
+                            modifier = Modifier.align(Alignment.BottomCenter)
+                        )
+                    }
+                }
+            } else {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = model.label,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = palette.keyText
+                    )
+                    if (model.subHint.isNotEmpty()) {
+                        Text(
+                            text = model.subHint,
+                            fontSize = 9.sp,
+                            color = palette.subText,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }
 
-        // Floating flick preview bubble
-        if (settings.showKeyPopup && activeDir != null) {
-            val previewChar = model.charFor(activeDir!!)
-            val offsetDp = when (activeDir!!) {
-                FlickDirection.CENTER -> IntOffset(0, -135)
-                FlickDirection.LEFT -> IntOffset(-90, -110)
-                FlickDirection.UP -> IntOffset(0, -170)
-                FlickDirection.RIGHT -> IntOffset(90, -110)
-                FlickDirection.DOWN -> IntOffset(0, -40)
-            }
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .offset { offsetDp }
-                    .size(48.dp)
-                    .shadow(8.dp, RoundedCornerShape(12.dp))
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(palette.popupBg),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = previewChar,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = palette.popupText
+        // Floating flick preview: 5-way cross overlay OR single preview bubble
+        val dir = activeDir
+        if (settings.showKeyPopup && dir != null) {
+            if (settings.showFlickCrossGuide && hasDirections) {
+                FlickCrossGuidePopup(
+                    model = model,
+                    activeDir = dir,
+                    palette = palette,
+                    modifier = Modifier.align(Alignment.Center)
                 )
+            } else {
+                val previewChar = model.charFor(dir)
+                val offsetDp = when (dir) {
+                    FlickDirection.CENTER -> IntOffset(0, -135)
+                    FlickDirection.LEFT -> IntOffset(-90, -110)
+                    FlickDirection.UP -> IntOffset(0, -170)
+                    FlickDirection.RIGHT -> IntOffset(90, -110)
+                    FlickDirection.DOWN -> IntOffset(0, -40)
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .offset { offsetDp }
+                        .size(48.dp)
+                        .shadow(8.dp, RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(palette.popupBg),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = previewChar,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.popupText
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FlickCrossGuidePopup(
+    model: FlickKeyModel,
+    activeDir: FlickDirection,
+    palette: KeyboardSkinPalette,
+    modifier: Modifier = Modifier
+) {
+    val density = LocalDensity.current
+    val overlayDp = 128.dp
+    val overlayPx = with(density) { overlayDp.roundToPx() }
+    val stepPx = with(density) { 40.dp.roundToPx() }
+    val liftPx = with(density) { 18.dp.roundToPx() }
+
+    Box(
+        modifier = modifier.layout { measurable, _ ->
+            val placeable = measurable.measure(Constraints.fixed(overlayPx, overlayPx))
+            layout(0, 0) {
+                placeable.place(-overlayPx / 2, -overlayPx / 2 - liftPx)
+            }
+        }
+    ) {
+        Box(modifier = Modifier.size(overlayDp)) {
+            val cells = listOf(
+                Triple(FlickDirection.UP, IntOffset(0, -stepPx), model.up),
+                Triple(FlickDirection.LEFT, IntOffset(-stepPx, 0), model.left),
+                Triple(FlickDirection.CENTER, IntOffset(0, 0), model.center),
+                Triple(FlickDirection.RIGHT, IntOffset(stepPx, 0), model.right),
+                Triple(FlickDirection.DOWN, IntOffset(0, stepPx), model.down)
+            )
+            cells.forEach { (dir, off, text) ->
+                if (text.isNotEmpty()) {
+                    val selected = activeDir == dir
+                    Surface(
+                        color = if (selected) palette.accentBg else palette.popupBg.copy(alpha = 0.94f),
+                        shape = RoundedCornerShape(10.dp),
+                        shadowElevation = if (selected) 8.dp else 3.dp,
+                        border = androidx.compose.foundation.BorderStroke(
+                            width = if (selected) 1.5.dp else 0.8.dp,
+                            color = if (selected) palette.accentBg else palette.border
+                        ),
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .offset { off }
+                            .size(if (selected) 42.dp else 36.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = text,
+                                fontSize = if (selected) 20.sp else 15.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) palette.accentText else palette.popupText,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -1569,6 +3042,9 @@ private fun QwertyKeyboardGrid(
     palette: KeyboardSkinPalette,
     controller: KeyboardController,
     onHaptic: () -> Unit,
+    onDeleteHaptic: () -> Unit,
+    onSpaceHaptic: () -> Unit,
+    onReturnHaptic: () -> Unit,
     onStageEntryHaptic: () -> Unit,
     onStrongHaptic: () -> Unit
 ) {
@@ -1582,6 +3058,8 @@ private fun QwertyKeyboardGrid(
     }
     val numRowH = (settings.keyHeightDp * 0.72f).coerceAtLeast(34f).dp
     val upper = state.isShift || state.isCapsLock
+    val showPopup = settings.showKeyPopup
+    val activePopupKeys = remember { mutableStateMapOf<String, Int>() }
 
     KeyboardTouchSurface(settings = settings) { registry ->
         Column(
@@ -1595,17 +3073,21 @@ private fun QwertyKeyboardGrid(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .zIndex(if (activePopupKeys.containsValue(0)) 25f else 0f)
                         .testTag("qwerty_number_row"),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     QwertyLayoutSpec.NUMBER_ROW.forEach { digit ->
+                        val keyId = "qwerty_num_$digit"
                         QwertyCharKey(
-                            keyId = "qwerty_num_$digit",
+                            keyId = keyId,
                             registry = registry,
                             label = digit.toString(),
                             palette = palette,
                             height = numRowH,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f),
+                            showPopup = showPopup,
+                            onPressChanged = { p -> if (p) activePopupKeys[keyId] = 0 else activePopupKeys.remove(keyId) }
                         ) {
                             onHaptic()
                             controller.onQwertyDigitChar(digit)
@@ -1616,10 +3098,36 @@ private fun QwertyKeyboardGrid(
 
             if (!isSymbolMode) {
                 // Row 1 (q..p)
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .zIndex(if (activePopupKeys.containsValue(1)) 25f else 0f),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     QwertyLayoutSpec.LETTER_ROW_1.forEach { ch ->
                         val display = if (upper && state.mode == KeyboardInputMode.QWERTY_ENGLISH) ch.uppercaseChar() else ch
-                        QwertyCharKey("qwerty_r1_$ch", registry, display.toString(), palette, rowH, Modifier.weight(1f)) {
+                        val flickUpOut = QwertyFlickSpec.flickUpOutputFor(ch, settings.qwertyFlickUpMode)
+                        val flickHint = QwertyFlickSpec.cornerHintFor(ch, settings.qwertyFlickUpMode)
+                        val keyId = "qwerty_r1_$ch"
+                        QwertyCharKey(
+                            keyId = keyId,
+                            registry = registry,
+                            label = display.toString(),
+                            palette = palette,
+                            height = rowH,
+                            modifier = Modifier.weight(1f),
+                            showPopup = showPopup,
+                            flickUpText = flickUpOut,
+                            flickUpHint = flickHint,
+                            flickSensitivityDp = settings.flickSensitivityDp,
+                            onPressChanged = { p -> if (p) activePopupKeys[keyId] = 1 else activePopupKeys.remove(keyId) },
+                            onFlickUp = if (flickUpOut != null) {
+                                {
+                                    onHaptic()
+                                    controller.onQwertyFlickOutput(flickUpOut)
+                                }
+                            } else null
+                        ) {
                             onHaptic()
                             controller.onRomajiChar(display)
                         }
@@ -1629,19 +3137,46 @@ private fun QwertyKeyboardGrid(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .zIndex(if (activePopupKeys.containsValue(2)) 25f else 0f)
                         .padding(horizontal = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     QwertyLayoutSpec.LETTER_ROW_2.forEach { ch ->
                         val display = if (upper && state.mode == KeyboardInputMode.QWERTY_ENGLISH) ch.uppercaseChar() else ch
-                        QwertyCharKey("qwerty_r2_$ch", registry, display.toString(), palette, rowH, Modifier.weight(1f)) {
+                        val flickUpOut = QwertyFlickSpec.flickUpOutputFor(ch, settings.qwertyFlickUpMode)
+                        val flickHint = QwertyFlickSpec.cornerHintFor(ch, settings.qwertyFlickUpMode)
+                        val keyId = "qwerty_r2_$ch"
+                        QwertyCharKey(
+                            keyId = keyId,
+                            registry = registry,
+                            label = display.toString(),
+                            palette = palette,
+                            height = rowH,
+                            modifier = Modifier.weight(1f),
+                            showPopup = showPopup,
+                            flickUpText = flickUpOut,
+                            flickUpHint = flickHint,
+                            flickSensitivityDp = settings.flickSensitivityDp,
+                            onPressChanged = { p -> if (p) activePopupKeys[keyId] = 2 else activePopupKeys.remove(keyId) },
+                            onFlickUp = if (flickUpOut != null) {
+                                {
+                                    onHaptic()
+                                    controller.onQwertyFlickOutput(flickUpOut)
+                                }
+                            } else null
+                        ) {
                             onHaptic()
                             controller.onRomajiChar(display)
                         }
                     }
                 }
                 // Row 3 (Shift + z..m + , + . + Delete)
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .zIndex(if (activePopupKeys.containsValue(3)) 25f else 0f),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
                     ActionKey(
                         keyId = "qwerty_shift",
                         registry = registry,
@@ -1656,7 +3191,28 @@ private fun QwertyKeyboardGrid(
 
                     QwertyLayoutSpec.LETTER_ROW_3.forEach { ch ->
                         val display = if (upper && state.mode == KeyboardInputMode.QWERTY_ENGLISH) ch.uppercaseChar() else ch
-                        QwertyCharKey("qwerty_r3_$ch", registry, display.toString(), palette, rowH, Modifier.weight(1f)) {
+                        val flickUpOut = QwertyFlickSpec.flickUpOutputFor(ch, settings.qwertyFlickUpMode)
+                        val flickHint = QwertyFlickSpec.cornerHintFor(ch, settings.qwertyFlickUpMode)
+                        val keyId = "qwerty_r3_$ch"
+                        QwertyCharKey(
+                            keyId = keyId,
+                            registry = registry,
+                            label = display.toString(),
+                            palette = palette,
+                            height = rowH,
+                            modifier = Modifier.weight(1f),
+                            showPopup = showPopup,
+                            flickUpText = flickUpOut,
+                            flickUpHint = flickHint,
+                            flickSensitivityDp = settings.flickSensitivityDp,
+                            onPressChanged = { p -> if (p) activePopupKeys[keyId] = 3 else activePopupKeys.remove(keyId) },
+                            onFlickUp = if (flickUpOut != null) {
+                                {
+                                    onHaptic()
+                                    controller.onQwertyFlickOutput(flickUpOut)
+                                }
+                            } else null
+                        ) {
                             onHaptic()
                             controller.onRomajiChar(display)
                         }
@@ -1669,7 +3225,9 @@ private fun QwertyKeyboardGrid(
                         label = commaOut,
                         palette = palette,
                         height = rowH,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f),
+                        showPopup = showPopup,
+                        onPressChanged = { p -> if (p) activePopupKeys["qwerty_comma"] = 3 else activePopupKeys.remove("qwerty_comma") }
                     ) {
                         onHaptic()
                         if (state.mode == KeyboardInputMode.QWERTY_ROMAJI) {
@@ -1686,7 +3244,9 @@ private fun QwertyKeyboardGrid(
                         label = periodOut,
                         palette = palette,
                         height = rowH,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f),
+                        showPopup = showPopup,
+                        onPressChanged = { p -> if (p) activePopupKeys["qwerty_period"] = 3 else activePopupKeys.remove("qwerty_period") }
                     ) {
                         onHaptic()
                         if (state.mode == KeyboardInputMode.QWERTY_ROMAJI) {
@@ -1705,7 +3265,7 @@ private fun QwertyKeyboardGrid(
                         height = rowH,
                         modifier = Modifier.weight(1.25f),
                         controller = controller,
-                        onNormalHaptic = onHaptic,
+                        onNormalHaptic = onDeleteHaptic,
                         onStageEntryHaptic = onStageEntryHaptic,
                         onStrongHaptic = onStrongHaptic
                     )
@@ -1717,17 +3277,21 @@ private fun QwertyKeyboardGrid(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .zIndex(if (activePopupKeys.containsValue(1)) 25f else 0f)
                         .testTag("qwerty_symbol_grid"),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     symRows[0].forEachIndexed { colIdx, sym ->
+                        val keyId = "qwerty_sym_${pageTag}_0_$colIdx"
                         QwertyCharKey(
-                            keyId = "qwerty_sym_${pageTag}_0_$colIdx",
+                            keyId = keyId,
                             registry = registry,
                             label = sym,
                             palette = palette,
                             height = rowH,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f),
+                            showPopup = showPopup,
+                            onPressChanged = { p -> if (p) activePopupKeys[keyId] = 1 else activePopupKeys.remove(keyId) }
                         ) {
                             onHaptic()
                             controller.onQwertySymbolChar(sym)
@@ -1738,17 +3302,21 @@ private fun QwertyKeyboardGrid(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .zIndex(if (activePopupKeys.containsValue(2)) 25f else 0f)
                         .padding(horizontal = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     symRows[1].forEachIndexed { colIdx, sym ->
+                        val keyId = "qwerty_sym_${pageTag}_1_$colIdx"
                         QwertyCharKey(
-                            keyId = "qwerty_sym_${pageTag}_1_$colIdx",
+                            keyId = keyId,
                             registry = registry,
                             label = sym,
                             palette = palette,
                             height = rowH,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f),
+                            showPopup = showPopup,
+                            onPressChanged = { p -> if (p) activePopupKeys[keyId] = 2 else activePopupKeys.remove(keyId) }
                         ) {
                             onHaptic()
                             controller.onQwertySymbolChar(sym)
@@ -1756,7 +3324,12 @@ private fun QwertyKeyboardGrid(
                     }
                 }
                 // Symbol Row 3 (Page 1/2 toggle + 9 keys incl. , and . + Delete)
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .zIndex(if (activePopupKeys.containsValue(3)) 25f else 0f),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
                     val pageLabel = QwertyLayoutSpec.symbolPageBadge(subMode)
                     ActionKey(
                         keyId = "qwerty_sym_page_toggle",
@@ -1773,13 +3346,16 @@ private fun QwertyKeyboardGrid(
                     ) { onHaptic(); controller.toggleQwertySymbolPage() }
 
                     symRows[2].forEachIndexed { colIdx, sym ->
+                        val keyId = "qwerty_sym_${pageTag}_2_$colIdx"
                         QwertyCharKey(
-                            keyId = "qwerty_sym_${pageTag}_2_$colIdx",
+                            keyId = keyId,
                             registry = registry,
                             label = sym,
                             palette = palette,
                             height = rowH,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f),
+                            showPopup = showPopup,
+                            onPressChanged = { p -> if (p) activePopupKeys[keyId] = 3 else activePopupKeys.remove(keyId) }
                         ) {
                             onHaptic()
                             controller.onQwertySymbolChar(sym)
@@ -1795,7 +3371,7 @@ private fun QwertyKeyboardGrid(
                         height = rowH,
                         modifier = Modifier.weight(1.25f),
                         controller = controller,
-                        onNormalHaptic = onHaptic,
+                        onNormalHaptic = onDeleteHaptic,
                         onStageEntryHaptic = onStageEntryHaptic,
                         onStrongHaptic = onStrongHaptic
                     )
@@ -1859,7 +3435,7 @@ private fun QwertyKeyboardGrid(
                                 isSpecial = false,
                                 fontSize = 12.sp,
                                 contentDesc = "Space"
-                            ) { onHaptic(); controller.onQwertySpace() }
+                            ) { onSpaceHaptic(); controller.onQwertySpace() }
                         }
 
                         QwertyBottomKeyKind.CONVERT -> {
@@ -1876,7 +3452,7 @@ private fun QwertyKeyboardGrid(
                                 isAccent = hasComposing,
                                 fontSize = 12.sp,
                                 contentDesc = "Convert composing text"
-                            ) { onHaptic(); controller.onQwertyConvert() }
+                            ) { onSpaceHaptic(); controller.onQwertyConvert() }
                         }
 
                         QwertyBottomKeyKind.SYMBOL_TOGGLE -> {
@@ -1908,7 +3484,8 @@ private fun QwertyKeyboardGrid(
                                     .testTag("qwerty_cursor_left_button"),
                                 icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
                                 iconSize = 18.dp,
-                                contentDesc = "Move cursor left"
+                                contentDesc = "Move cursor left",
+                                repeatOnHold = true
                             ) { onHaptic(); controller.moveCursor(-1) }
                         }
 
@@ -1924,7 +3501,8 @@ private fun QwertyKeyboardGrid(
                                     .testTag("qwerty_cursor_right_button"),
                                 icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                                 iconSize = 18.dp,
-                                contentDesc = "Move cursor right"
+                                contentDesc = "Move cursor right",
+                                repeatOnHold = true
                             ) { onHaptic(); controller.moveCursor(1) }
                         }
 
@@ -1941,7 +3519,7 @@ private fun QwertyKeyboardGrid(
                                 isAccent = true,
                                 icon = Icons.AutoMirrored.Filled.KeyboardReturn,
                                 contentDesc = "Enter"
-                            ) { onHaptic(); controller.onEnter() }
+                            ) { onReturnHaptic(); controller.onEnter() }
                         }
                     }
                 }
@@ -1958,44 +3536,118 @@ private fun QwertyCharKey(
     palette: KeyboardSkinPalette,
     height: androidx.compose.ui.unit.Dp,
     modifier: Modifier = Modifier,
+    showPopup: Boolean = false,
+    flickUpText: String? = null,
+    flickUpHint: String? = null,
+    flickSensitivityDp: Float = 30f,
+    onPressChanged: (Boolean) -> Unit = {},
+    onFlickUp: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
     var pressCount by remember(keyId) { mutableIntStateOf(0) }
+    var isFlickUpActive by remember(keyId) { mutableStateOf(false) }
     val isPressed = pressCount > 0
+    val density = LocalDensity.current
+    val flickThresholdPx = with(density) { flickSensitivityDp.dp.toPx() }
+    val popupOffsetY = -with(density) { (height + 8.dp).roundToPx() }
+    val previewLabel = if (isFlickUpActive && !flickUpText.isNullOrEmpty()) flickUpText else label
+
+    LaunchedEffect(isPressed) {
+        onPressChanged(isPressed)
+    }
+
     Box(
         modifier = modifier
             .height(height)
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (isPressed) palette.keyPressedBg else palette.keyBg)
-            .border(0.7.dp, palette.border, RoundedCornerShape(8.dp))
-            .registerSurfaceKey(
-                registry = registry,
-                keyId = keyId,
-                onDown = { pressCount++ },
-                onUp = { _, _ ->
-                    pressCount = (pressCount - 1).coerceAtLeast(0)
-                    onClick()
-                },
-                onCancel = {
-                    pressCount = (pressCount - 1).coerceAtLeast(0)
-                }
-            )
-            .semantics(mergeDescendants = true) {
-                contentDescription = label
-                onClick {
-                    onClick()
-                    true
-                }
-            }
-            .testTag("qwerty_key_$label"),
-        contentAlignment = Alignment.Center
+            .zIndex(if (isPressed) 25f else 0f)
     ) {
-        Text(
-            text = label,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Medium,
-            color = palette.keyText
-        )
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .clip(RoundedCornerShape(8.dp))
+                .background(if (isPressed) palette.keyPressedBg else palette.keyBg)
+                .border(0.7.dp, palette.border, RoundedCornerShape(8.dp))
+                .registerSurfaceKey(
+                    registry = registry,
+                    keyId = keyId,
+                    onDown = {
+                        pressCount++
+                        isFlickUpActive = false
+                    },
+                    onMove = { dx, dy ->
+                        isFlickUpActive = !flickUpText.isNullOrEmpty() &&
+                            onFlickUp != null &&
+                            dy < -flickThresholdPx &&
+                            abs(dy) >= abs(dx)
+                    },
+                    onUp = { dx, dy ->
+                        val triggeredFlickUp = !flickUpText.isNullOrEmpty() &&
+                            onFlickUp != null &&
+                            dy < -flickThresholdPx &&
+                            abs(dy) >= abs(dx)
+                        isFlickUpActive = false
+                        pressCount = (pressCount - 1).coerceAtLeast(0)
+                        val flickUpHandler = if (triggeredFlickUp) onFlickUp else null
+                        if (flickUpHandler != null) {
+                            flickUpHandler()
+                        } else {
+                            onClick()
+                        }
+                    },
+                    onCancel = {
+                        isFlickUpActive = false
+                        pressCount = (pressCount - 1).coerceAtLeast(0)
+                    }
+                )
+                .semantics(mergeDescendants = true) {
+                    contentDescription = label
+                    onClick {
+                        onClick()
+                        true
+                    }
+                }
+                .testTag("qwerty_key_$label"),
+            contentAlignment = Alignment.Center
+        ) {
+            if (!flickUpHint.isNullOrEmpty()) {
+                Text(
+                    text = flickUpHint,
+                    fontSize = 8.sp,
+                    lineHeight = 9.sp,
+                    color = palette.subText.copy(alpha = 0.72f),
+                    maxLines = 1,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 2.dp, end = 3.dp)
+                )
+            }
+            Text(
+                text = label,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Medium,
+                color = palette.keyText
+            )
+        }
+
+        if (showPopup && isPressed) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .offset { IntOffset(0, popupOffsetY) }
+                    .size(width = 40.dp, height = 46.dp)
+                    .shadow(8.dp, RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (isFlickUpActive) palette.accentBg else palette.popupBg),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = previewLabel,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isFlickUpActive) palette.accentText else palette.popupText
+                )
+            }
+        }
     }
 }
 
@@ -2006,6 +3658,9 @@ private fun GojuonKeyboardGrid(
     palette: KeyboardSkinPalette,
     controller: KeyboardController,
     onHaptic: () -> Unit,
+    onDeleteHaptic: () -> Unit,
+    onSpaceHaptic: () -> Unit,
+    onReturnHaptic: () -> Unit,
     onStageEntryHaptic: () -> Unit,
     onStrongHaptic: () -> Unit
 ) {
@@ -2017,6 +3672,9 @@ private fun GojuonKeyboardGrid(
         listOf("。", "ろ", "よ", "も", "ほ", "の", "と", "そ", "こ", "お")
     )
     val rowH = (settings.keyHeightDp * 0.78f).coerceAtLeast(36f).dp
+    val showPopup = settings.showKeyPopup
+    val activePopupKeys = remember { mutableStateMapOf<String, Int>() }
+
     KeyboardTouchSurface(settings = settings) { registry ->
         Column(
             modifier = Modifier
@@ -2025,9 +3683,24 @@ private fun GojuonKeyboardGrid(
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             rows.forEachIndexed { rowIdx, row ->
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .zIndex(if (activePopupKeys.containsValue(rowIdx)) 25f else 0f),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
                     row.forEachIndexed { colIdx, ch ->
-                        QwertyCharKey("gojuon_${rowIdx}_$colIdx", registry, ch, palette, rowH, Modifier.weight(1f)) {
+                        val keyId = "gojuon_${rowIdx}_$colIdx"
+                        QwertyCharKey(
+                            keyId = keyId,
+                            registry = registry,
+                            label = ch,
+                            palette = palette,
+                            height = rowH,
+                            modifier = Modifier.weight(1f),
+                            showPopup = showPopup,
+                            onPressChanged = { p -> if (p) activePopupKeys[keyId] = rowIdx else activePopupKeys.remove(keyId) }
+                        ) {
                             onHaptic()
                             if (ch == "゛") controller.onDakutenCycle() else controller.onTenKeyCharacter(ch)
                         }
@@ -2050,7 +3723,7 @@ private fun GojuonKeyboardGrid(
                     onHaptic(); controller.cycleMode()
                 }
                 ActionKey("gojuon_space", registry, "変換 / 空白", palette, rowH, Modifier.weight(2.6f), isSpecial = false, contentDesc = "Space") {
-                    onHaptic(); controller.onSpaceOrConvert()
+                    onSpaceHaptic(); controller.onSpaceOrConvert()
                 }
                 DeleteActionKey(
                     keyId = "gojuon_delete",
@@ -2061,12 +3734,12 @@ private fun GojuonKeyboardGrid(
                     height = rowH,
                     modifier = Modifier.weight(1.2f),
                     controller = controller,
-                    onNormalHaptic = onHaptic,
+                    onNormalHaptic = onDeleteHaptic,
                     onStageEntryHaptic = onStageEntryHaptic,
                     onStrongHaptic = onStrongHaptic
                 )
                 ActionKey("gojuon_enter", registry, "改行", palette, rowH, Modifier.weight(1.3f), isAccent = true, icon = Icons.AutoMirrored.Filled.KeyboardReturn, contentDesc = "Enter") {
-                    onHaptic(); controller.onEnter()
+                    onReturnHaptic(); controller.onEnter()
                 }
             }
         }
@@ -2080,6 +3753,9 @@ private fun CustomFreeFlickGrid(
     palette: KeyboardSkinPalette,
     controller: KeyboardController,
     onHaptic: () -> Unit,
+    onDeleteHaptic: () -> Unit,
+    onSpaceHaptic: () -> Unit,
+    onReturnHaptic: () -> Unit,
     onStageEntryHaptic: () -> Unit,
     onStrongHaptic: () -> Unit
 ) {
@@ -2087,6 +3763,7 @@ private fun CustomFreeFlickGrid(
     val cols = active?.columns?.coerceIn(2, 6) ?: 3
     val keys = state.customKeys.ifEmpty { defaultCustomTemplateKeys() }
     val rowH = settings.keyHeightDp.dp
+    val activeFlickKeys = remember { mutableStateMapOf<String, Int>() }
 
     KeyboardTouchSurface(settings = settings) { registry ->
         Column(
@@ -2096,7 +3773,12 @@ private fun CustomFreeFlickGrid(
             verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             keys.chunked(cols).forEachIndexed { rowIdx, rowKeys ->
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .zIndex(if (activeFlickKeys.containsValue(rowIdx)) 30f else 0f),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
                     rowKeys.forEachIndexed { colIdx, spec ->
                         val model = FlickKeyModel(
                             label = spec.label,
@@ -2109,14 +3791,19 @@ private fun CustomFreeFlickGrid(
                                 .filter { it.isNotBlank() }
                                 .joinToString("")
                         )
+                        val keyId = "custom_key_${rowIdx}_$colIdx"
                         FlickKeyButton(
-                            keyId = "custom_key_${rowIdx}_$colIdx",
+                            keyId = keyId,
                             registry = registry,
                             model = model,
                             settings = settings,
                             palette = palette,
                             height = rowH,
                             modifier = Modifier.weight(1f),
+                            onActiveChanged = { activeFlag ->
+                                if (activeFlag) activeFlickKeys[keyId] = rowIdx
+                                else activeFlickKeys.remove(keyId)
+                            },
                             onCommitChar = { ch ->
                                 onHaptic()
                                 controller.onTenKeyCharacter(ch)
@@ -2125,7 +3812,7 @@ private fun CustomFreeFlickGrid(
                     }
                 }
             }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 val nextModeLabel = InputModeManager.modeSwitchLabel(state.mode, state.enabledModes)
                 ActionKey(
                     keyId = "custom_mode",
@@ -2134,15 +3821,60 @@ private fun CustomFreeFlickGrid(
                     palette = palette,
                     height = rowH,
                     modifier = Modifier
-                        .weight(1f)
+                        .weight(0.95f)
                         .testTag("custom_mode_button"),
+                    fontSize = 11.5.sp,
                     contentDesc = "Switch mode to $nextModeLabel"
                 ) {
                     onHaptic(); controller.cycleMode()
                 }
-                ActionKey("custom_space", registry, "変換 / 空白", palette, rowH, Modifier.weight(2f), isSpecial = false, contentDesc = "Space") {
-                    onHaptic(); controller.onSpaceOrConvert()
+                ActionKey(
+                    keyId = "custom_cursor_left",
+                    registry = registry,
+                    label = "←",
+                    palette = palette,
+                    height = rowH,
+                    modifier = Modifier.weight(0.75f),
+                    icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                    iconSize = 18.dp,
+                    contentDesc = "Move cursor left",
+                    repeatOnHold = true
+                ) { onHaptic(); controller.moveCursor(-1) }
+                ActionKey(
+                    keyId = "custom_space",
+                    registry = registry,
+                    label = if (state.fullComposingDisplay.isNotEmpty()) "変換" else "空白",
+                    palette = palette,
+                    height = rowH,
+                    modifier = Modifier.weight(1.45f),
+                    isSpecial = false,
+                    fontSize = 12.sp,
+                    contentDesc = "Space or Convert"
+                ) {
+                    onSpaceHaptic(); controller.onSpaceOrConvert()
                 }
+                ActionKey(
+                    keyId = "custom_cursor_right",
+                    registry = registry,
+                    label = "→",
+                    palette = palette,
+                    height = rowH,
+                    modifier = Modifier.weight(0.75f),
+                    icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    iconSize = 18.dp,
+                    contentDesc = "Move cursor right",
+                    repeatOnHold = true
+                ) { onHaptic(); controller.moveCursor(1) }
+                ActionKey(
+                    keyId = "custom_emoji",
+                    registry = registry,
+                    label = "記・絵",
+                    palette = palette,
+                    height = rowH,
+                    modifier = Modifier.weight(0.85f),
+                    fontSize = 11.sp,
+                    contentDesc = "Open symbol drawer"
+                ) { onHaptic(); controller.toggleDrawer(DrawerTab.EMOJI) }
                 DeleteActionKey(
                     keyId = "custom_delete",
                     registry = registry,
@@ -2150,14 +3882,24 @@ private fun CustomFreeFlickGrid(
                     settings = settings,
                     palette = palette,
                     height = rowH,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(0.95f),
                     controller = controller,
-                    onNormalHaptic = onHaptic,
+                    onNormalHaptic = onDeleteHaptic,
                     onStageEntryHaptic = onStageEntryHaptic,
                     onStrongHaptic = onStrongHaptic
                 )
-                ActionKey("custom_enter", registry, "確定", palette, rowH, Modifier.weight(1f), isAccent = true, icon = Icons.AutoMirrored.Filled.KeyboardReturn, contentDesc = "Enter") {
-                    onHaptic(); controller.onEnter()
+                ActionKey(
+                    keyId = "custom_enter",
+                    registry = registry,
+                    label = if (state.fullComposingDisplay.isNotEmpty()) "確定" else "改行",
+                    palette = palette,
+                    height = rowH,
+                    modifier = Modifier.weight(1.0f),
+                    isAccent = true,
+                    icon = Icons.AutoMirrored.Filled.KeyboardReturn,
+                    contentDesc = "Enter"
+                ) {
+                    onReturnHaptic(); controller.onEnter()
                 }
             }
         }
@@ -2205,7 +3947,18 @@ private fun DeleteActionKey(
     val detector = remember(density.density) {
         DeleteKeyTwoStageDetector(exitHysteresisPx = with(density) { 12.dp.toPx() })
     }
+    val repeatScope = rememberCoroutineScope()
+    val repeatTracker = remember(keyId) { DeleteRepeatTracker() }
+    val latestController by rememberUpdatedState(controller)
+    val latestOnNormalHaptic by rememberUpdatedState(onNormalHaptic)
+    val latestOnStrongHaptic by rememberUpdatedState(onStrongHaptic)
     var activeStage by remember { mutableStateOf<DeleteKeyFlickStage?>(null) }
+
+    DisposableEffect(repeatTracker) {
+        onDispose {
+            repeatTracker.cancel()
+        }
+    }
 
     Box(
         modifier = modifier
@@ -2233,6 +3986,14 @@ private fun DeleteActionKey(
                     onDown = {
                         detector.onDown()
                         activeStage = DeleteKeyFlickStage.TAP
+                        repeatTracker.start(
+                            scope = repeatScope,
+                            initialStage = DeleteKeyFlickStage.TAP,
+                            onTick = {
+                                latestController.onBackspace()
+                                latestOnNormalHaptic()
+                            }
+                        )
                     },
                     onMove = { dx, dy ->
                         val moveRes = detector.onMove(
@@ -2245,11 +4006,14 @@ private fun DeleteActionKey(
                             allowDown = settings.deleteKeyFlickDown
                         )
                         activeStage = moveRes.stage
+                        repeatTracker.updateStage(moveRes.stage)
                         if (moveRes.enteredLongStage) {
                             onStageEntryHaptic()
                         }
                     },
                     onUp = { dx, dy ->
+                        val repeated = repeatTracker.didRepeat
+                        repeatTracker.cancel()
                         val finalStage = detector.onUp(
                             deltaX = dx,
                             deltaY = dy,
@@ -2260,13 +4024,16 @@ private fun DeleteActionKey(
                             allowDown = settings.deleteKeyFlickDown
                         )
                         activeStage = null
-                        controller.onDeleteGesture(
-                            stage = finalStage,
-                            onNormalHaptic = onNormalHaptic,
-                            onStrongHaptic = onStrongHaptic
-                        )
+                        if (KeyRepeatSpec.shouldTriggerDeleteOnRelease(finalStage, repeated)) {
+                            latestController.onDeleteGesture(
+                                stage = finalStage,
+                                onNormalHaptic = latestOnNormalHaptic,
+                                onStrongHaptic = latestOnStrongHaptic
+                            )
+                        }
                     },
                     onCancel = {
+                        repeatTracker.cancel()
                         activeStage = null
                         detector.onDown()
                     }
@@ -2274,10 +4041,10 @@ private fun DeleteActionKey(
                 .semantics(mergeDescendants = true) {
                     contentDescription = "Backspace"
                     onClick {
-                        controller.onDeleteGesture(
+                        latestController.onDeleteGesture(
                             stage = DeleteKeyFlickStage.TAP,
-                            onNormalHaptic = onNormalHaptic,
-                            onStrongHaptic = onStrongHaptic
+                            onNormalHaptic = latestOnNormalHaptic,
+                            onStrongHaptic = latestOnStrongHaptic
                         )
                         true
                     }
@@ -2364,6 +4131,80 @@ private fun performStrongDeleteHaptic(context: Context, view: View) {
     }
 }
 
+private class DeleteRepeatTracker {
+    var pressed: Boolean = false
+    var stage: DeleteKeyFlickStage? = null
+    var didRepeat: Boolean = false
+    var job: Job? = null
+
+    fun start(
+        scope: kotlinx.coroutines.CoroutineScope,
+        initialStage: DeleteKeyFlickStage,
+        onTick: () -> Unit
+    ) {
+        cancel()
+        pressed = true
+        stage = initialStage
+        didRepeat = false
+        job = scope.launch {
+            delay(KeyRepeatSpec.DELETE_INITIAL_DELAY_MS)
+            while (KeyRepeatSpec.shouldContinueDeleteRepeat(pressed, stage)) {
+                didRepeat = true
+                onTick()
+                delay(KeyRepeatSpec.DELETE_REPEAT_INTERVAL_MS)
+            }
+        }
+    }
+
+    fun updateStage(nextStage: DeleteKeyFlickStage) {
+        stage = nextStage
+        if (nextStage != DeleteKeyFlickStage.TAP) {
+            job?.cancel()
+            job = null
+        }
+    }
+
+    fun cancel() {
+        pressed = false
+        stage = null
+        didRepeat = false
+        job?.cancel()
+        job = null
+    }
+}
+
+private class ActionRepeatTracker {
+    var pressed: Boolean = false
+    var didRepeat: Boolean = false
+    var job: Job? = null
+
+    fun start(
+        scope: kotlinx.coroutines.CoroutineScope,
+        initialDelayMs: Long,
+        intervalMs: Long,
+        onTick: () -> Unit
+    ) {
+        cancel()
+        pressed = true
+        didRepeat = false
+        job = scope.launch {
+            delay(initialDelayMs)
+            while (pressed) {
+                didRepeat = true
+                onTick()
+                delay(intervalMs)
+            }
+        }
+    }
+
+    fun cancel() {
+        pressed = false
+        didRepeat = false
+        job?.cancel()
+        job = null
+    }
+}
+
 @Composable
 private fun ActionKey(
     keyId: String,
@@ -2378,9 +4219,23 @@ private fun ActionKey(
     contentDesc: String,
     fontSize: androidx.compose.ui.unit.TextUnit = 13.sp,
     iconSize: androidx.compose.ui.unit.Dp = 20.dp,
+    repeatOnHold: Boolean = false,
+    repeatInitialDelayMs: Long = KeyRepeatSpec.CURSOR_INITIAL_DELAY_MS,
+    repeatIntervalMs: Long = KeyRepeatSpec.CURSOR_REPEAT_INTERVAL_MS,
     onClick: () -> Unit
 ) {
     var pressCount by remember(keyId) { mutableIntStateOf(0) }
+    val repeatScope = rememberCoroutineScope()
+    val repeatTracker = remember(keyId) { ActionRepeatTracker() }
+    val latestOnClick by rememberUpdatedState(onClick)
+    val latestRepeatOnHold by rememberUpdatedState(repeatOnHold)
+
+    DisposableEffect(repeatTracker) {
+        onDispose {
+            repeatTracker.cancel()
+        }
+    }
+
     val isPressed = pressCount > 0
     val bg = when {
         isAccent -> palette.accentBg
@@ -2398,19 +4253,34 @@ private fun ActionKey(
             .registerSurfaceKey(
                 registry = registry,
                 keyId = keyId,
-                onDown = { pressCount++ },
+                onDown = {
+                    pressCount++
+                    if (latestRepeatOnHold) {
+                        repeatTracker.start(
+                            scope = repeatScope,
+                            initialDelayMs = repeatInitialDelayMs,
+                            intervalMs = repeatIntervalMs,
+                            onTick = { latestOnClick() }
+                        )
+                    }
+                },
                 onUp = { _, _ ->
+                    val didRepeat = repeatTracker.didRepeat
+                    repeatTracker.cancel()
                     pressCount = (pressCount - 1).coerceAtLeast(0)
-                    onClick()
+                    if (!latestRepeatOnHold || KeyRepeatSpec.shouldTriggerActionOnRelease(didRepeat)) {
+                        latestOnClick()
+                    }
                 },
                 onCancel = {
+                    repeatTracker.cancel()
                     pressCount = (pressCount - 1).coerceAtLeast(0)
                 }
             )
             .semantics(mergeDescendants = true) {
                 contentDescription = contentDesc
                 onClick {
-                    onClick()
+                    latestOnClick()
                     true
                 }
             },
@@ -2439,6 +4309,158 @@ private fun ActionKey(
     }
 }
 
+@Composable
+private fun SnippetDraftBanner(
+    state: KeyboardUiState,
+    palette: KeyboardSkinPalette,
+    onSelectCategory: (QuickSnippetCategory) -> Unit,
+    onSave: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val draft = state.snippetDraft
+    val previewText = draft.text + state.fullComposingDisplay
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(palette.specialKeyBg)
+            .border(0.8.dp, palette.accentBg)
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+            .testTag("snippet_draft_banner"),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                QuickSnippetCategory.entries.forEach { cat ->
+                    val selected = draft.category == cat
+                    Surface(
+                        color = if (selected) palette.accentBg else palette.keyBg,
+                        shape = RoundedCornerShape(12.dp),
+                        border = androidx.compose.foundation.BorderStroke(
+                            0.7.dp,
+                            if (selected) palette.accentBg else palette.border
+                        ),
+                        modifier = Modifier
+                            .height(26.dp)
+                            .clickable { onSelectCategory(cat) }
+                            .testTag("snippet_draft_cat_${cat.id}")
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = cat.label,
+                                fontSize = 11.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) palette.accentText else palette.keyText,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
+            Surface(
+                color = palette.keyBg,
+                shape = RoundedCornerShape(8.dp),
+                border = androidx.compose.foundation.BorderStroke(0.7.dp, palette.border),
+                modifier = Modifier
+                    .height(28.dp)
+                    .clickable { onCancel() }
+                    .testTag("snippet_draft_cancel_button")
+            ) {
+                Box(
+                    modifier = Modifier.padding(horizontal = 9.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "取消",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = palette.keyText
+                    )
+                }
+            }
+
+            Surface(
+                color = if (previewText.isNotBlank()) palette.accentBg else palette.keyBg.copy(alpha = 0.6f),
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier
+                    .height(28.dp)
+                    .clickable(enabled = previewText.isNotBlank()) { onSave() }
+                    .testTag("snippet_draft_save_button")
+            ) {
+                Box(
+                    modifier = Modifier.padding(horizontal = 11.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "登録",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (previewText.isNotBlank()) palette.accentText else palette.subText
+                    )
+                }
+            }
+        }
+
+        Surface(
+            color = palette.keyBg,
+            shape = RoundedCornerShape(8.dp),
+            border = androidx.compose.foundation.BorderStroke(0.7.dp, palette.border),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Surface(
+                    color = palette.accentBg.copy(alpha = 0.16f),
+                    shape = RoundedCornerShape(6.dp)
+                ) {
+                    Text(
+                        text = draft.category.label,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.accentBg,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+                Text(
+                    text = if (previewText.isEmpty()) {
+                        "下のキーボードで登録する文を入力..."
+                    } else {
+                        previewText.replace('\n', '↵')
+                    },
+                    fontSize = 13.sp,
+                    color = if (previewText.isEmpty()) palette.subText else palette.keyText,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+private fun readSystemClipboardPlainText(context: Context): String {
+    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return ""
+    val clip = cm.primaryClip ?: return ""
+    if (clip.itemCount <= 0) return ""
+    return clip.getItemAt(0)?.coerceToText(context)?.toString()?.trimEnd('\r').orEmpty()
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun KeyboardUtilityDrawer(
@@ -2450,10 +4472,25 @@ private fun KeyboardUtilityDrawer(
     onRemoveRecent: (String) -> Unit,
     onClearRecent: () -> Unit,
     onCommitText: (String) -> Unit,
-    onCommitClipboard: (com.kazumaproject.markdownhelperkeyboard.clipboard_history.database.ClipboardHistoryItem) -> Unit,
+    onCommitClipboard: (ClipboardHistoryItem) -> Unit,
+    onDeleteClipboard: (ClipboardHistoryItem) -> Unit,
+    onCaptureClipboardText: (String) -> Unit,
+    onRegisterSnippet: (QuickSnippetCategory, String) -> Boolean,
+    onRegisterSnippetFromClipboardItem: (QuickSnippetCategory, ClipboardHistoryItem) -> Unit,
+    onStartSnippetDraft: (QuickSnippetCategory) -> Unit,
+    onDeleteTemplate: (Long) -> Unit,
+    onEditMoveCursor: (dx: Int, dy: Int, toStart: Boolean, toEnd: Boolean) -> Unit,
+    onToggleEditSelection: () -> Unit,
+    onEditSelectAll: () -> Unit,
+    onEditCopy: () -> Unit,
+    onEditCut: () -> Unit,
+    onEditPaste: () -> Unit,
+    onUndoCommit: () -> Unit,
+    onUndoDelete: () -> Unit,
     onBackspace: () -> Unit,
     onEnter: () -> Unit
 ) {
+    val context = LocalContext.current
     var selectedGenreByCategory by remember {
         mutableStateOf(
             mapOf(
@@ -2464,6 +4501,11 @@ private fun KeyboardUtilityDrawer(
         )
     }
     var isEditingRecent by remember { mutableStateOf(false) }
+    var isEditingTemplates by remember { mutableStateOf(false) }
+    var isAddingTemplate by remember { mutableStateOf(false) }
+    var selectedSnippetCategory by remember { mutableStateOf(QuickSnippetCategory.EMAIL) }
+    var revealedTemplateIds by remember { mutableStateOf(setOf<Long>()) }
+    var drawerFeedback by remember { mutableStateOf<String?>(null) }
 
     Column(
         modifier = Modifier
@@ -2473,7 +4515,7 @@ private fun KeyboardUtilityDrawer(
             .padding(horizontal = 6.dp, vertical = 4.dp)
             .testTag("keyboard_utility_drawer")
     ) {
-        // 1. Top Big Tabs: 最近 / 絵文字 / 顔文字 / 記号 / クリップボード / Markdown
+        // 1. Top Big Tabs: 最近 / 絵文字 / 顔文字 / 記号 / 定型文 / クリップボード / Markdown
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2502,6 +4544,9 @@ private fun KeyboardUtilityDrawer(
                             .clickable {
                                 if (!active) {
                                     isEditingRecent = false
+                                    isEditingTemplates = false
+                                    isAddingTemplate = false
+                                    drawerFeedback = null
                                     onSelectTab(tab)
                                 }
                             }
@@ -2539,7 +4584,7 @@ private fun KeyboardUtilityDrawer(
 
         Spacer(modifier = Modifier.height(4.dp))
 
-        // 2. Contextual Sub-bar: Genre Chips or Recent Management Controls
+        // 2. Contextual Sub-bar: Genre Chips or Management Controls
         when (state.activeDrawerTab) {
             DrawerTab.EMOJI, DrawerTab.KAOMOJI, DrawerTab.SYMBOL -> {
                 val (category, genres) = when (state.activeDrawerTab) {
@@ -2666,7 +4711,149 @@ private fun KeyboardUtilityDrawer(
                 Spacer(modifier = Modifier.height(4.dp))
             }
 
-            DrawerTab.CLIPBOARD, DrawerTab.MARKDOWN -> Unit
+            DrawerTab.TEMPLATES -> {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(28.dp)
+                        .padding(horizontal = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = when {
+                            drawerFeedback != null -> drawerFeedback!!
+                            isAddingTemplate -> "種別を選んで定型文を登録"
+                            state.userTemplates.isEmpty() -> "メール・PWなどよく使う文を保存"
+                            else -> "登録済み定型文 (${state.userTemplates.size}件)"
+                        },
+                        fontSize = 11.sp,
+                        color = if (drawerFeedback != null) palette.accentBg else palette.subText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (!isAddingTemplate && state.userTemplates.isNotEmpty()) {
+                            Surface(
+                                color = if (isEditingTemplates) palette.accentBg else palette.specialKeyBg,
+                                shape = RoundedCornerShape(12.dp),
+                                border = androidx.compose.foundation.BorderStroke(0.7.dp, palette.border),
+                                modifier = Modifier
+                                    .height(24.dp)
+                                    .clickable { isEditingTemplates = !isEditingTemplates }
+                                    .testTag("drawer_templates_edit_toggle")
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 9.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = if (isEditingTemplates) "完了" else "削除",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (isEditingTemplates) palette.accentText else palette.keyText
+                                    )
+                                }
+                            }
+                        }
+                        Surface(
+                            color = if (isAddingTemplate) palette.specialKeyBg else palette.accentBg,
+                            shape = RoundedCornerShape(12.dp),
+                            border = androidx.compose.foundation.BorderStroke(
+                                0.7.dp,
+                                if (isAddingTemplate) palette.border else palette.accentBg
+                            ),
+                            modifier = Modifier
+                                .height(24.dp)
+                                .clickable {
+                                    isEditingTemplates = false
+                                    drawerFeedback = null
+                                    isAddingTemplate = !isAddingTemplate
+                                }
+                                .testTag("drawer_templates_add_toggle")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                if (!isAddingTemplate) {
+                                    Icon(
+                                        imageVector = Icons.Default.Add,
+                                        contentDescription = "Add template",
+                                        tint = palette.accentText,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                }
+                                Text(
+                                    text = if (isAddingTemplate) "一覧に戻る" else "登録",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isAddingTemplate) palette.keyText else palette.accentText
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+            }
+
+            DrawerTab.CLIPBOARD -> {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(28.dp)
+                        .padding(horizontal = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = drawerFeedback ?: if (state.clipboardItems.isEmpty()) {
+                            "コピーしたテキストの履歴"
+                        } else {
+                            "クリップボード履歴 (${state.clipboardItems.size}件)"
+                        },
+                        fontSize = 11.sp,
+                        color = if (drawerFeedback != null) palette.accentBg else palette.subText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Surface(
+                        color = palette.specialKeyBg,
+                        shape = RoundedCornerShape(12.dp),
+                        border = androidx.compose.foundation.BorderStroke(0.7.dp, palette.border),
+                        modifier = Modifier
+                            .height(24.dp)
+                            .clickable {
+                                val clip = readSystemClipboardPlainText(context)
+                                if (clip.isBlank()) {
+                                    drawerFeedback = "端末クリップボードは空です"
+                                } else {
+                                    drawerFeedback = null
+                                    onCaptureClipboardText(clip)
+                                }
+                            }
+                            .testTag("drawer_clipboard_capture_button")
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 9.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "端末から取込",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.keyText
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+            }
+
+            DrawerTab.MARKDOWN, DrawerTab.EDIT -> Unit
         }
 
         // 3. Scrollable Picker Content Area
@@ -2723,6 +4910,344 @@ private fun KeyboardUtilityDrawer(
                     )
                 }
 
+                DrawerTab.TEMPLATES -> {
+                    if (isAddingTemplate) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 2.dp, vertical = 2.dp)
+                                .testTag("drawer_templates_add_panel"),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                QuickSnippetCategory.entries.forEach { category ->
+                                    val selected = selectedSnippetCategory == category
+                                    Surface(
+                                        color = if (selected) palette.accentBg else palette.keyBg,
+                                        shape = RoundedCornerShape(14.dp),
+                                        border = androidx.compose.foundation.BorderStroke(
+                                            0.8.dp,
+                                            if (selected) palette.accentBg else palette.border
+                                        ),
+                                        modifier = Modifier
+                                            .height(28.dp)
+                                            .clickable { selectedSnippetCategory = category }
+                                            .testTag("drawer_template_cat_${category.id}")
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.padding(horizontal = 10.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = category.label,
+                                                fontSize = 11.sp,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (selected) palette.accentText else palette.keyText,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Surface(
+                                    color = palette.accentBg,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(42.dp)
+                                        .clickable {
+                                            isAddingTemplate = false
+                                            drawerFeedback = null
+                                            onStartSnippetDraft(selectedSnippetCategory)
+                                        }
+                                        .testTag("drawer_template_start_draft_button")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Keyboard,
+                                            contentDescription = "Type snippet with keyboard",
+                                            tint = palette.accentText,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Text(
+                                            text = "文字を入力して登録",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = palette.accentText,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+
+                                Surface(
+                                    color = palette.keyBg,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = androidx.compose.foundation.BorderStroke(0.9.dp, palette.border),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(42.dp)
+                                        .clickable {
+                                            val clip = readSystemClipboardPlainText(context)
+                                            if (clip.isBlank()) {
+                                                drawerFeedback = "クリップボードに文字がありません"
+                                            } else if (onRegisterSnippet(selectedSnippetCategory, clip)) {
+                                                drawerFeedback = null
+                                                isAddingTemplate = false
+                                            }
+                                        }
+                                        .testTag("drawer_template_from_clipboard_button")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.ContentPaste,
+                                            contentDescription = "Register from clipboard",
+                                            tint = palette.keyText,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Text(
+                                            text = "クリップボードから登録",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = palette.keyText,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (state.clipboardItems.isNotEmpty()) {
+                                Text(
+                                    text = "またはクリップボード履歴をタップして「${selectedSnippetCategory.label}」に登録:",
+                                    fontSize = 10.sp,
+                                    color = palette.subText
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    state.clipboardItems.take(4).forEach { clipItem ->
+                                        Surface(
+                                            color = palette.keyBg,
+                                            shape = RoundedCornerShape(8.dp),
+                                            border = androidx.compose.foundation.BorderStroke(0.7.dp, palette.border),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    onRegisterSnippetFromClipboardItem(selectedSnippetCategory, clipItem)
+                                                    drawerFeedback = null
+                                                    isAddingTemplate = false
+                                                }
+                                                .testTag("drawer_template_pick_clip_${clipItem.id}")
+                                        ) {
+                                            Text(
+                                                text = clipItem.preview,
+                                                fontSize = 11.sp,
+                                                color = palette.keyText,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else if (state.userTemplates.isEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 12.dp),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "メールアドレス・パスワード・住所などよく使う文を登録できます",
+                                color = palette.subText,
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Surface(
+                                color = palette.accentBg,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .height(36.dp)
+                                    .clickable {
+                                        drawerFeedback = null
+                                        isAddingTemplate = true
+                                    }
+                                    .testTag("drawer_templates_empty_add_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Add,
+                                        contentDescription = "Add snippet",
+                                        tint = palette.accentText,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "よく使う文を登録する",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = palette.accentText
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(2),
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            items(state.userTemplates, key = { it.id }) { tpl ->
+                                val sensitive = QuickSnippetSpec.isSensitiveSnippet(tpl.label, tpl.reading)
+                                val revealed = tpl.id in revealedTemplateIds
+                                val badgeText = QuickSnippetSpec.displayBadge(tpl.label, tpl.reading)
+                                val preview = QuickSnippetSpec.previewContent(
+                                    content = tpl.content,
+                                    sensitive = sensitive,
+                                    revealed = revealed
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(palette.keyBg)
+                                        .border(
+                                            0.8.dp,
+                                            if (isEditingTemplates) palette.accentBg.copy(alpha = 0.7f) else palette.border,
+                                            RoundedCornerShape(8.dp)
+                                        )
+                                        .combinedClickable(
+                                            onClick = {
+                                                if (isEditingTemplates) {
+                                                    onDeleteTemplate(tpl.id)
+                                                } else {
+                                                    onCommitText(tpl.content)
+                                                }
+                                            },
+                                            onLongClick = {
+                                                onDeleteTemplate(tpl.id)
+                                            }
+                                        )
+                                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                                        .testTag("drawer_template_item_${tpl.id}")
+                                ) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Surface(
+                                                    color = palette.accentBg.copy(alpha = 0.16f),
+                                                    shape = RoundedCornerShape(5.dp)
+                                                ) {
+                                                    Text(
+                                                        text = badgeText,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = palette.accentBg,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                    )
+                                                }
+                                                if (tpl.reading.isNotBlank() && tpl.reading != badgeText) {
+                                                    Text(
+                                                        text = tpl.reading,
+                                                        fontSize = 9.sp,
+                                                        color = palette.subText,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                            if (isEditingTemplates) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(16.dp)
+                                                        .clip(CircleShape)
+                                                        .background(palette.accentBg),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Close,
+                                                        contentDescription = "Delete template",
+                                                        tint = palette.accentText,
+                                                        modifier = Modifier.size(11.dp)
+                                                    )
+                                                }
+                                            } else if (sensitive) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(22.dp)
+                                                        .clip(CircleShape)
+                                                        .clickable {
+                                                            revealedTemplateIds = if (revealed) {
+                                                                revealedTemplateIds - tpl.id
+                                                            } else {
+                                                                revealedTemplateIds + tpl.id
+                                                            }
+                                                        }
+                                                        .testTag("drawer_template_reveal_${tpl.id}"),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (revealed) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                                        contentDescription = if (revealed) "Hide secret" else "Reveal secret",
+                                                        tint = palette.subText,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Text(
+                                            text = preview,
+                                            fontSize = 12.sp,
+                                            color = palette.keyText,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 DrawerTab.CLIPBOARD -> {
                     if (state.clipboardItems.isEmpty()) {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -2739,7 +5264,7 @@ private fun KeyboardUtilityDrawer(
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            items(state.clipboardItems) { item ->
+                            items(state.clipboardItems, key = { it.id }) { item ->
                                 Surface(
                                     color = palette.keyBg,
                                     shape = RoundedCornerShape(8.dp),
@@ -2747,7 +5272,13 @@ private fun KeyboardUtilityDrawer(
                                         0.8.dp,
                                         if (item.isPinned) palette.accentBg else palette.border
                                     ),
-                                    modifier = Modifier.clickable { onCommitClipboard(item) }
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .combinedClickable(
+                                            onClick = { onCommitClipboard(item) },
+                                            onLongClick = { onDeleteClipboard(item) }
+                                        )
+                                        .testTag("drawer_clipboard_item_${item.id}")
                                 ) {
                                     Text(
                                         text = (if (item.isPinned) "📌 " else "") + item.preview,
@@ -2761,6 +5292,21 @@ private fun KeyboardUtilityDrawer(
                             }
                         }
                     }
+                }
+
+                DrawerTab.EDIT -> {
+                    CursorEditingPad(
+                        state = state,
+                        palette = palette,
+                        onMoveCursor = onEditMoveCursor,
+                        onToggleSelection = onToggleEditSelection,
+                        onSelectAll = onEditSelectAll,
+                        onCopy = onEditCopy,
+                        onCut = onEditCut,
+                        onPaste = onEditPaste,
+                        onUndoCommit = onUndoCommit,
+                        onUndoDelete = onUndoDelete
+                    )
                 }
 
                 DrawerTab.MARKDOWN -> {
@@ -2844,6 +5390,11 @@ private fun KeyboardUtilityDrawer(
                 text = when {
                     state.activeDrawerTab == DrawerTab.RECENT && isEditingRecent -> "削除する項目をタップ"
                     state.activeDrawerTab == DrawerTab.RECENT -> "長押しで1件削除・連続入力可"
+                    state.activeDrawerTab == DrawerTab.CLIPBOARD -> "タップで貼り付け・長押しで1件削除"
+                    state.activeDrawerTab == DrawerTab.TEMPLATES && isAddingTemplate -> "種別を選んで登録"
+                    state.activeDrawerTab == DrawerTab.TEMPLATES && isEditingTemplates -> "削除する項目をタップ"
+                    state.activeDrawerTab == DrawerTab.TEMPLATES -> "タップで挿入・長押しで1件削除"
+                    state.activeDrawerTab == DrawerTab.EDIT -> if (state.isEditSelectionMode) "選択モード中：矢印で範囲拡大" else "カーソル移動・範囲選択・コピペ"
                     else -> "タップで連続入力"
                 },
                 fontSize = 11.sp,
@@ -2855,15 +5406,44 @@ private fun KeyboardUtilityDrawer(
                     .padding(horizontal = 2.dp)
             )
 
+            val drawerBackspaceScope = rememberCoroutineScope()
+            val latestDrawerBackspace by rememberUpdatedState(onBackspace)
+            var isDrawerBackspacePressed by remember { mutableStateOf(false) }
             Surface(
-                color = palette.specialKeyBg,
+                color = if (isDrawerBackspacePressed) palette.keyPressedBg else palette.specialKeyBg,
                 shape = RoundedCornerShape(8.dp),
                 border = androidx.compose.foundation.BorderStroke(0.8.dp, palette.border),
                 modifier = Modifier
                     .widthIn(min = 48.dp)
                     .height(34.dp)
-                    .clickable { onBackspace() }
-                    .semantics { contentDescription = "Backspace" }
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            isDrawerBackspacePressed = true
+                            var repeated = false
+                            val repeatJob = drawerBackspaceScope.launch {
+                                delay(KeyRepeatSpec.DELETE_INITIAL_DELAY_MS)
+                                while (true) {
+                                    repeated = true
+                                    latestDrawerBackspace()
+                                    delay(KeyRepeatSpec.DELETE_REPEAT_INTERVAL_MS)
+                                }
+                            }
+                            val up = waitForUpOrCancellation()
+                            repeatJob.cancel()
+                            isDrawerBackspacePressed = false
+                            if (up != null && KeyRepeatSpec.shouldTriggerActionOnRelease(repeated)) {
+                                latestDrawerBackspace()
+                            }
+                        }
+                    }
+                    .semantics {
+                        contentDescription = "Backspace"
+                        onClick {
+                            latestDrawerBackspace()
+                            true
+                        }
+                    }
                     .testTag("drawer_backspace_button")
             ) {
                 Box(
@@ -3074,3 +5654,359 @@ private fun KaomojiGrid(
         }
     }
 }
+
+@Composable
+private fun CursorEditingPad(
+    state: KeyboardUiState,
+    palette: KeyboardSkinPalette,
+    onMoveCursor: (dx: Int, dy: Int, toStart: Boolean, toEnd: Boolean) -> Unit,
+    onToggleSelection: () -> Unit,
+    onSelectAll: () -> Unit,
+    onCopy: () -> Unit,
+    onCut: () -> Unit,
+    onPaste: () -> Unit,
+    onUndoCommit: () -> Unit,
+    onUndoDelete: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(vertical = 2.dp)
+            .testTag("cursor_editing_pad"),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        // Left side: Clipboard, selection & undo utilities
+        Column(
+            modifier = Modifier
+                .weight(0.95f)
+                .fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                EditPadActionChip(
+                    label = "全選択",
+                    icon = Icons.Default.SelectAll,
+                    palette = palette,
+                    testTag = "edit_pad_select_all",
+                    contentDesc = "Select all text",
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize(),
+                    onClick = onSelectAll
+                )
+                EditPadActionChip(
+                    label = "コピー",
+                    icon = Icons.Default.ContentCopy,
+                    palette = palette,
+                    testTag = "edit_pad_copy",
+                    contentDesc = "Copy selected text",
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize(),
+                    onClick = onCopy
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                EditPadActionChip(
+                    label = "切り取り",
+                    icon = Icons.Default.ContentCut,
+                    palette = palette,
+                    testTag = "edit_pad_cut",
+                    contentDesc = "Cut selected text",
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize(),
+                    onClick = onCut
+                )
+                EditPadActionChip(
+                    label = "貼り付け",
+                    icon = Icons.Default.ContentPaste,
+                    palette = palette,
+                    testTag = "edit_pad_paste",
+                    contentDesc = "Paste from clipboard",
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize(),
+                    onClick = onPaste
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                EditPadActionChip(
+                    label = "確定戻す",
+                    icon = Icons.AutoMirrored.Filled.Undo,
+                    palette = palette,
+                    enabled = state.canUndoCommit,
+                    testTag = "edit_pad_undo_commit",
+                    contentDesc = "Undo last conversion commit",
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize(),
+                    onClick = onUndoCommit
+                )
+                EditPadActionChip(
+                    label = "削除戻す",
+                    icon = Icons.AutoMirrored.Filled.Undo,
+                    palette = palette,
+                    enabled = state.canUndoDelete,
+                    testTag = "edit_pad_undo_delete",
+                    contentDesc = "Undo last deletion",
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize(),
+                    onClick = onUndoDelete
+                )
+            }
+        }
+
+        // Right side: D-pad cursor movement + selection toggle + home/end
+        Column(
+            modifier = Modifier
+                .weight(1.05f)
+                .fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            // Top row: Home | Up | End
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                EditPadActionChip(
+                    label = "先頭",
+                    icon = Icons.Default.FirstPage,
+                    palette = palette,
+                    testTag = "edit_pad_home",
+                    contentDesc = "Move cursor to start",
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize(),
+                    onClick = { onMoveCursor(0, 0, true, false) }
+                )
+                EditPadDirectionButton(
+                    icon = Icons.Default.KeyboardArrowUp,
+                    palette = palette,
+                    testTag = "edit_pad_up",
+                    contentDesc = "Move cursor up",
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize(),
+                    onStep = { onMoveCursor(0, -1, false, false) }
+                )
+                EditPadActionChip(
+                    label = "末尾",
+                    icon = Icons.AutoMirrored.Filled.LastPage,
+                    palette = palette,
+                    testTag = "edit_pad_end",
+                    contentDesc = "Move cursor to end",
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize(),
+                    onClick = { onMoveCursor(0, 0, false, true) }
+                )
+            }
+
+            // Middle row: Left | Select Toggle | Right
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                EditPadDirectionButton(
+                    icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                    palette = palette,
+                    testTag = "edit_pad_left",
+                    contentDesc = "Move cursor left",
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize(),
+                    onStep = { onMoveCursor(-1, 0, false, false) }
+                )
+                EditPadActionChip(
+                    label = if (state.isEditSelectionMode) "選択中" else "選択",
+                    icon = null,
+                    palette = palette,
+                    isActive = state.isEditSelectionMode,
+                    testTag = "edit_pad_select_toggle",
+                    contentDesc = "Toggle text selection mode",
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize(),
+                    onClick = onToggleSelection
+                )
+                EditPadDirectionButton(
+                    icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    palette = palette,
+                    testTag = "edit_pad_right",
+                    contentDesc = "Move cursor right",
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize(),
+                    onStep = { onMoveCursor(1, 0, false, false) }
+                )
+            }
+
+            // Bottom row: centered Down key flanked by spacers
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Spacer(modifier = Modifier.weight(1f))
+                EditPadDirectionButton(
+                    icon = Icons.Default.KeyboardArrowDown,
+                    palette = palette,
+                    testTag = "edit_pad_down",
+                    contentDesc = "Move cursor down",
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize(),
+                    onStep = { onMoveCursor(0, 1, false, false) }
+                )
+                Spacer(modifier = Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditPadActionChip(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector?,
+    palette: KeyboardSkinPalette,
+    modifier: Modifier = Modifier,
+    isActive: Boolean = false,
+    enabled: Boolean = true,
+    testTag: String,
+    contentDesc: String,
+    onClick: () -> Unit
+) {
+    val bg = when {
+        isActive -> palette.accentBg
+        enabled -> palette.keyBg
+        else -> palette.specialKeyBg.copy(alpha = 0.5f)
+    }
+    val fg = when {
+        isActive -> palette.accentText
+        enabled -> palette.keyText
+        else -> palette.subText.copy(alpha = 0.55f)
+    }
+    Box(
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(8.dp))
+            .background(bg)
+            .border(
+                0.8.dp,
+                if (isActive) palette.accentBg else palette.border,
+                RoundedCornerShape(8.dp)
+            )
+            .clickable(enabled = enabled, onClick = onClick)
+            .semantics { contentDescription = contentDesc }
+            .testTag(testTag),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = fg,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+            Text(
+                text = label,
+                fontSize = 11.sp,
+                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                color = fg,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun EditPadDirectionButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    palette: KeyboardSkinPalette,
+    testTag: String,
+    contentDesc: String,
+    modifier: Modifier = Modifier,
+    onStep: () -> Unit
+) {
+    val repeatScope = rememberCoroutineScope()
+    val repeatTracker = remember(testTag) { ActionRepeatTracker() }
+    val latestOnStep by rememberUpdatedState(onStep)
+    var isPressed by remember { mutableStateOf(false) }
+
+    DisposableEffect(repeatTracker) {
+        onDispose { repeatTracker.cancel() }
+    }
+
+    Box(
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (isPressed) palette.keyPressedBg else palette.specialKeyBg)
+            .border(0.8.dp, palette.border, RoundedCornerShape(8.dp))
+            .pointerInput(testTag) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    isPressed = true
+                    repeatTracker.start(
+                        scope = repeatScope,
+                        initialDelayMs = KeyRepeatSpec.CURSOR_INITIAL_DELAY_MS,
+                        intervalMs = KeyRepeatSpec.CURSOR_REPEAT_INTERVAL_MS,
+                        onTick = { latestOnStep() }
+                    )
+                    val up = waitForUpOrCancellation()
+                    val didRepeat = repeatTracker.didRepeat
+                    repeatTracker.cancel()
+                    isPressed = false
+                    if (up != null && KeyRepeatSpec.shouldTriggerActionOnRelease(didRepeat)) {
+                        latestOnStep()
+                    }
+                }
+            }
+            .semantics {
+                contentDescription = contentDesc
+                onClick {
+                    latestOnStep()
+                    true
+                }
+            }
+            .testTag(testTag),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDesc,
+            tint = palette.keyText,
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+

@@ -124,7 +124,40 @@ interface LearnedWordDao {
     @Query("DELETE FROM learned_words WHERE id = :id")
     suspend fun deleteById(id: Long)
 
+    @Query("DELETE FROM learned_words WHERE reading = :reading AND surface = :surface")
+    suspend fun deleteByReadingAndSurface(reading: String, surface: String): Int
+
     @Query("DELETE FROM learned_words")
+    suspend fun deleteAll()
+}
+
+@Entity(
+    tableName = "learned_bigrams",
+    indices = [
+        Index(value = ["previousWord"]),
+        Index(value = ["previousWord", "nextWord"], unique = true)
+    ]
+)
+data class LearnedBigramEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val previousWord: String,
+    val nextWord: String,
+    val usageCount: Int = 1,
+    val lastUsedAt: Long = System.currentTimeMillis()
+)
+
+@Dao
+interface LearnedBigramDao {
+    @Query("SELECT nextWord FROM learned_bigrams WHERE previousWord = :previousWord ORDER BY usageCount DESC, lastUsedAt DESC LIMIT 10")
+    suspend fun findNextWords(previousWord: String): List<String>
+
+    @Query("SELECT * FROM learned_bigrams WHERE previousWord = :previousWord AND nextWord = :nextWord LIMIT 1")
+    suspend fun findExact(previousWord: String, nextWord: String): LearnedBigramEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: LearnedBigramEntity)
+
+    @Query("DELETE FROM learned_bigrams")
     suspend fun deleteAll()
 }
 
@@ -154,6 +187,9 @@ data class CustomKeyboardEntity(
 interface CustomKeyboardDao {
     @Query("SELECT * FROM custom_keyboards ORDER BY isActive DESC, updatedAt DESC")
     fun observeAll(): Flow<List<CustomKeyboardEntity>>
+
+    @Query("SELECT * FROM custom_keyboards ORDER BY isActive DESC, updatedAt DESC")
+    suspend fun getAll(): List<CustomKeyboardEntity>
 
     @Query("SELECT * FROM custom_keyboards WHERE isActive = 1 LIMIT 1")
     fun observeActive(): Flow<CustomKeyboardEntity?>

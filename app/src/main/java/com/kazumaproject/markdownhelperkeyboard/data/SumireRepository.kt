@@ -10,6 +10,7 @@ import com.kazumaproject.markdownhelperkeyboard.clipboard_history.database.ItemT
 import com.kazumaproject.markdownhelperkeyboard.clipboard_history.dto.ClipboardHistoryDto
 import com.kazumaproject.markdownhelperkeyboard.data.db.CustomKeySpec
 import com.kazumaproject.markdownhelperkeyboard.data.db.CustomKeyboardEntity
+import com.kazumaproject.markdownhelperkeyboard.data.db.LearnedBigramEntity
 import com.kazumaproject.markdownhelperkeyboard.data.db.LearnedWordEntity
 import com.kazumaproject.markdownhelperkeyboard.data.db.SumireDatabase
 import com.kazumaproject.markdownhelperkeyboard.data.db.UserDictionaryEntity
@@ -34,6 +35,14 @@ data class UserTemplateBackupItem(
     val reading: String,
     val content: String,
     val label: String = ""
+)
+
+@Serializable
+data class CustomKeyboardBackupItem(
+    val name: String,
+    val columns: Int,
+    val rows: Int,
+    val keys: List<CustomKeySpec>
 )
 
 class SumireRepository(
@@ -142,7 +151,39 @@ class SumireRepository(
         if (reading.isBlank()) emptyList() else db.learnedWordDao().findByPrefix(reading)
 
     suspend fun deleteLearnedWord(id: Long) = db.learnedWordDao().deleteById(id)
-    suspend fun clearLearnedWords() = db.learnedWordDao().deleteAll()
+
+    suspend fun deleteLearnedSelection(reading: String, surface: String): Boolean {
+        if (reading.isBlank() || surface.isBlank()) return false
+        return db.learnedWordDao().deleteByReadingAndSurface(reading, surface) > 0
+    }
+
+    suspend fun clearLearnedWords() {
+        db.learnedWordDao().deleteAll()
+        db.learnedBigramDao().deleteAll()
+    }
+
+    suspend fun recordBigram(previousWord: String, nextWord: String) {
+        val prev = previousWord.trim()
+        val next = nextWord.trim()
+        if (prev.isEmpty() || next.isEmpty() || prev == next) return
+        val existing = db.learnedBigramDao().findExact(prev, next)
+        val now = System.currentTimeMillis()
+        if (existing != null) {
+            db.learnedBigramDao().upsert(
+                existing.copy(usageCount = existing.usageCount + 1, lastUsedAt = now)
+            )
+        } else {
+            db.learnedBigramDao().upsert(
+                LearnedBigramEntity(previousWord = prev, nextWord = next, usageCount = 1, lastUsedAt = now)
+            )
+        }
+    }
+
+    suspend fun findLearnedBigramNextWords(previousWord: String): List<String> {
+        val prev = previousWord.trim()
+        if (prev.isEmpty()) return emptyList()
+        return db.learnedBigramDao().findNextWords(prev)
+    }
 
     // --- Candidate Order Overrides ---
     suspend fun saveCandidateOrder(
@@ -213,6 +254,36 @@ class SumireRepository(
 
     fun decodeCustomKeys(keysJson: String): List<CustomKeySpec> =
         runCatching { json.decodeFromString<List<CustomKeySpec>>(keysJson) }.getOrDefault(emptyList())
+
+    suspend fun exportCustomKeyboardsJson(): String = withContext(Dispatchers.IO) {
+        val list = db.customKeyboardDao().getAll().map { entity ->
+            CustomKeyboardBackupItem(
+                name = entity.name,
+                columns = entity.columns,
+                rows = entity.rows,
+                keys = decodeCustomKeys(entity.keysJson)
+            )
+        }
+        json.encodeToString(list)
+    }
+
+    suspend fun importCustomKeyboardsJson(raw: String): Int = withContext(Dispatchers.IO) {
+        val items = json.decodeFromString<List<CustomKeyboardBackupItem>>(raw)
+        var count = 0
+        items.forEachIndexed { idx, item ->
+            if (item.keys.isNotEmpty()) {
+                saveCustomKeyboard(
+                    name = item.name,
+                    columns = item.columns.coerceIn(2, 6),
+                    rows = item.rows.coerceIn(2, 6),
+                    keys = item.keys,
+                    activate = idx == 0
+                )
+                count++
+            }
+        }
+        count
+    }
 
     // --- Clipboard History ---
     suspend fun addClipboardText(text: String) = withContext(Dispatchers.IO) {

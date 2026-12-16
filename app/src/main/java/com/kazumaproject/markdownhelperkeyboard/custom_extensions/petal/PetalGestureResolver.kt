@@ -32,6 +32,14 @@ data class PetalStageLayout(
         PetalZone.PETAL_RIGHT -> right
         PetalZone.MODIFIER_SECTOR -> null
     }
+
+    fun petalForIndex(index: Int): String = when (index.coerceIn(0, 4)) {
+        0 -> left
+        1 -> upLeft
+        2 -> up
+        3 -> upRight
+        else -> right
+    }
 }
 
 data class PetalKeySpec(
@@ -52,6 +60,26 @@ data class PetalKeySpec(
 
     fun charFor(stageIndex: Int, zone: PetalZone): String? =
         layoutForStage(stageIndex).charFor(zone)
+
+    /**
+     * Character shown in and committed by [PetalZone.CENTER].
+     * On stage 0, returns the key's base center character.
+     * Once a modifier stage (>= 1) is active, returns the next stage's character
+     * for [selectedVowelIndex] (e.g. 下→真ん中 = ぱ, 上下→真ん中 / 下上→真ん中 = ぷ).
+     */
+    fun centerCharFor(stageIndex: Int, selectedVowelIndex: Int): String {
+        if (stageIndex == 0 || !supportsModifierCycle) {
+            return layoutForStage(0).center
+        }
+        val nextStage = (stageIndex + 1) % stageCount
+        return layoutForStage(nextStage).petalForIndex(selectedVowelIndex)
+    }
+
+    fun modifierPreviewChar(stageIndex: Int, selectedVowelIndex: Int): String? {
+        if (!supportsModifierCycle) return null
+        val targetStage = if (stageIndex == 0) 1 else stageIndex
+        return layoutForStage(targetStage).petalForIndex(selectedVowelIndex)
+    }
 }
 
 object PetalKeyMaps {
@@ -92,7 +120,8 @@ object PetalKeyMaps {
                 subHint = "ちつてと",
                 stages = listOf(
                     PetalStageLayout("た", "た", "ち", "つ", "て", "と"),
-                    PetalStageLayout("っ", "だ", "ぢ", "づ", "で", "ど")
+                    PetalStageLayout("だ", "だ", "ぢ", "づ", "で", "ど"),
+                    PetalStageLayout("っ", "た", "ち", "っ", "て", "と")
                 )
             ),
             PetalKeySpec(
@@ -170,7 +199,8 @@ object PetalKeyMaps {
 
 data class PetalGestureState(
     val activeZone: PetalZone = PetalZone.CENTER,
-    val stageIndex: Int = 0
+    val stageIndex: Int = 0,
+    val selectedVowelIndex: Int = 0
 )
 
 data class PetalMoveResult(
@@ -196,22 +226,32 @@ class PetalGestureResolver(
 ) {
     private var currentZone: PetalZone = PetalZone.CENTER
     private var stageIndex: Int = 0
+    private var selectedVowelIndex: Int = 0
     private var inModifierSector: Boolean = false
 
     fun reset() {
         currentZone = PetalZone.CENTER
         stageIndex = 0
+        selectedVowelIndex = 0
         inModifierSector = false
     }
 
     fun onDown(): PetalGestureState {
         reset()
-        return PetalGestureState(activeZone = currentZone, stageIndex = stageIndex)
+        return PetalGestureState(
+            activeZone = currentZone,
+            stageIndex = stageIndex,
+            selectedVowelIndex = selectedVowelIndex
+        )
     }
 
     fun onMove(deltaX: Float, deltaY: Float, spec: PetalKeySpec): PetalMoveResult {
         val nextZone = resolveNextZone(deltaX, deltaY)
         currentZone = nextZone
+
+        vowelIndexForZone(nextZone)?.let { idx ->
+            selectedVowelIndex = idx
+        }
 
         var stageChanged = false
         if (nextZone == PetalZone.MODIFIER_SECTOR) {
@@ -227,20 +267,48 @@ class PetalGestureResolver(
         }
 
         return PetalMoveResult(
-            state = PetalGestureState(activeZone = currentZone, stageIndex = stageIndex),
+            state = PetalGestureState(
+                activeZone = currentZone,
+                stageIndex = stageIndex,
+                selectedVowelIndex = selectedVowelIndex
+            ),
             stageChanged = stageChanged
         )
     }
 
     /**
      * Resolves the committed character upon finger release.
-     * Returns `null` when released inside [PetalZone.MODIFIER_SECTOR] (cancelled gesture).
+     * - [PetalZone.MODIFIER_SECTOR]: commits the active stage's character for [selectedVowelIndex]
+     *   (defaults to 0 / left petal, so 下 = ば, 上下 = ぶ), or `null` for non-modifiable keys.
+     * - [PetalZone.CENTER]: commits base center on stage 0, or the next stage's character for
+     *   [selectedVowelIndex] when a modifier stage is active (e.g. 下真ん中 = ぱ, 下上真ん中 / 上下真ん中 = ぷ).
+     * - Upper petals: commits that petal's character in the active stage.
      */
     fun onUp(deltaX: Float, deltaY: Float, spec: PetalKeySpec): String? {
         val result = onMove(deltaX, deltaY, spec)
-        val committed = spec.charFor(result.state.stageIndex, result.state.activeZone)
+        val state = result.state
+        val committed = when (state.activeZone) {
+            PetalZone.MODIFIER_SECTOR -> {
+                if (spec.supportsModifierCycle) {
+                    spec.layoutForStage(state.stageIndex).petalForIndex(state.selectedVowelIndex)
+                } else {
+                    null
+                }
+            }
+            PetalZone.CENTER -> spec.centerCharFor(state.stageIndex, state.selectedVowelIndex)
+            else -> spec.charFor(state.stageIndex, state.activeZone)
+        }
         reset()
         return committed
+    }
+
+    private fun vowelIndexForZone(zone: PetalZone): Int? = when (zone) {
+        PetalZone.PETAL_LEFT -> 0
+        PetalZone.PETAL_UP_LEFT -> 1
+        PetalZone.PETAL_UP -> 2
+        PetalZone.PETAL_UP_RIGHT -> 3
+        PetalZone.PETAL_RIGHT -> 4
+        PetalZone.CENTER, PetalZone.MODIFIER_SECTOR -> null
     }
 
     private fun resolveNextZone(deltaX: Float, deltaY: Float): PetalZone {

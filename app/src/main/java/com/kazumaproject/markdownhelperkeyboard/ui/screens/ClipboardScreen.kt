@@ -1,8 +1,11 @@
 package com.kazumaproject.markdownhelperkeyboard.ui.screens
 
+import android.view.HapticFeedbackConstants
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -52,6 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -245,12 +249,14 @@ fun ClipboardScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ClipboardHistoryCard(
     item: ClipboardHistoryItem,
     viewModel: SumireViewModel,
     onEdit: (String) -> Unit
 ) {
+    val view = LocalView.current
     var fullText by remember(item.id, item.contentPath) { mutableStateOf(item.preview) }
     LaunchedEffect(item.id, item.contentPath) {
         fullText = viewModel.repository.readClipboardText(item)
@@ -268,7 +274,17 @@ private fun ClipboardHistoryCard(
             }
         ),
         shape = RoundedCornerShape(16.dp),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .combinedClickable(
+                onClick = { viewModel.copyToSystemClipboard(fullText, saveToHistory = false) },
+                onLongClick = {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    viewModel.deleteClipboardItem(item)
+                    viewModel.showMessage("クリップボード履歴から1件削除しました")
+                }
+            )
+            .testTag("clipboard_history_card_${item.id}")
     ) {
         Column(
             modifier = Modifier.padding(14.dp),

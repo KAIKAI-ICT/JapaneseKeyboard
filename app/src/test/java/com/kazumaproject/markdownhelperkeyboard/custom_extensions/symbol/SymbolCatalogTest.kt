@@ -10,9 +10,20 @@ class SymbolCatalogTest {
     @Test
     fun allCategoriesHaveExpectedNonEmptyGenresWithoutDuplicates() {
         assertEquals(
-            listOf("表情・感情", "人・手", "動物・自然", "食べ物", "乗り物・場所", "物・記号"),
+            listOf(
+                "表情・感情",
+                "人・手",
+                "動物・自然",
+                "食べ物・飲み物",
+                "乗り物・場所",
+                "趣味・イベント",
+                "物・ツール",
+                "ハート・マーク"
+            ),
             SymbolCatalog.EMOJI_GENRES.map { it.label }
         )
+        val totalEmojis = SymbolCatalog.EMOJI_GENRES.sumOf { it.items.size }
+        assertTrue("Expected rich curated emoji catalog (>= 700), got $totalEmojis", totalEmojis >= 700)
         assertEquals(
             listOf("挨拶・お辞儀", "喜び・笑顔", "驚き・照れ", "泣き・困り", "怒り", "応援・文字装飾"),
             SymbolCatalog.KAOMOJI_GENRES.map { it.label }
@@ -31,6 +42,7 @@ class SymbolCatalogTest {
             for (genre in genres) {
                 assertTrue("Genre ${genre.id} should not be empty", genre.items.isNotEmpty())
                 assertTrue("Genre ${genre.id} should have no blank entries", genre.items.none { it.isBlank() })
+                assertEquals("Genre ${genre.id} should have no duplicate entries", genre.items.size, genre.items.distinct().size)
             }
         }
     }
