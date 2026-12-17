@@ -46,7 +46,9 @@ object ViterbiLatticeConverter {
         connectionCost: (rid: Int, lid: Int) -> Int,
         beamWidth: Int = DEFAULT_BEAM_WIDTH,
         maxPerRightId: Int = MAX_STATES_PER_RIGHT_ID,
-        maxResults: Int = DEFAULT_MAX_RESULTS
+        maxResults: Int = DEFAULT_MAX_RESULTS,
+        segmentTransitionAdjustment: (rid: Int, lid: Int) -> Int = { _, _ -> 0 },
+        pathScoreAdjustment: (segments: List<String>) -> Int = { 0 }
     ): List<LatticePath> {
         val n = reading.length
         if (n == 0) return emptyList()
@@ -89,8 +91,13 @@ object ViterbiLatticeConverter {
                 for (edge in edges) {
                     val endIdx = edge.endIndex
                     if (endIdx <= i || endIdx > n) continue
-                    val transCost = connectionCost(prev.rightId, edge.leftId)
-                    val eosCost = if (endIdx == n) connectionCost(edge.rightId, 0) else 0
+                    val transCost = connectionCost(prev.rightId, edge.leftId) +
+                        segmentTransitionAdjustment(prev.rightId, edge.leftId)
+                    val eosCost = if (endIdx == n) {
+                        connectionCost(edge.rightId, 0) + segmentTransitionAdjustment(edge.rightId, 0)
+                    } else {
+                        0
+                    }
                     val nextCost = prev.cost + transCost + edge.wordCost + eosCost + SEGMENT_TIE_BREAKER_COST
                     val seg = CandidateConversionSegment(i, endIdx, edge.surface)
                     buckets[endIdx].add(
@@ -106,6 +113,10 @@ object ViterbiLatticeConverter {
         }
 
         val finalPaths = buckets[n]
+            .map { path ->
+                val adj = pathScoreAdjustment(path.segments.map { it.output })
+                if (adj == 0) path else path.copy(cost = path.cost + adj)
+            }
             .sortedBy { it.cost }
         val deduped = ArrayList<LatticePath>(maxResults)
         val seenSurfaces = HashSet<String>()

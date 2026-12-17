@@ -148,12 +148,21 @@ private fun UserDictionaryTab(viewModel: SumireViewModel) {
     val items by viewModel.userDictionary.collectAsStateWithLifecycle()
     var query by remember { mutableStateOf("") }
 
-    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+    val exportJsonLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) {
             scope.launch {
                 val json = viewModel.repository.exportUserDictionaryJson()
                 context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) }
-                Toast.makeText(context, "ユーザー辞書をエクスポートしました", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "JSON形式でエクスポートしました", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    val exportTsvLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/tab-separated-values")) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val tsv = viewModel.repository.exportUserDictionaryTsv()
+                context.contentResolver.openOutputStream(uri)?.use { it.write(tsv.toByteArray()) }
+                Toast.makeText(context, "Mozc/Gboard TSV形式でエクスポートしました", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -161,8 +170,14 @@ private fun UserDictionaryTab(viewModel: SumireViewModel) {
         if (uri != null) {
             scope.launch {
                 val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText().orEmpty()
-                val count = runCatching { viewModel.repository.importUserDictionaryJson(raw) }.getOrDefault(0)
-                Toast.makeText(context, "${count}件をインポートしました", Toast.LENGTH_SHORT).show()
+                val report = runCatching { viewModel.repository.importUserDictionaryAuto(raw) }.getOrNull()
+                val msg = if (report != null) {
+                    "${report.formatLabel}: ${report.importedCount}件取込" +
+                        if (report.skippedCount > 0) "（スキップ/重複 ${report.skippedCount}件）" else ""
+                } else {
+                    "辞書の読み込みに失敗しました"
+                }
+                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -181,20 +196,34 @@ private fun UserDictionaryTab(viewModel: SumireViewModel) {
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(
-                onClick = { importLauncher.launch(arrayOf("application/json", "text/*")) },
-                modifier = Modifier.weight(1f)
+                onClick = { importLauncher.launch(arrayOf("text/*", "application/json", "*/*")) },
+                modifier = Modifier
+                    .weight(1.1f)
+                    .testTag("user_dict_import_button")
             ) {
                 Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("インポート")
+                Spacer(Modifier.width(4.dp))
+                Text("TSV/JSON取込", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             OutlinedButton(
-                onClick = { exportLauncher.launch("sumire-user-dictionary.json") },
-                modifier = Modifier.weight(1f)
+                onClick = { exportTsvLauncher.launch("sumire-mozc-dictionary.tsv") },
+                modifier = Modifier
+                    .weight(0.95f)
+                    .testTag("user_dict_export_tsv_button")
             ) {
                 Icon(Icons.Default.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("エクスポート")
+                Spacer(Modifier.width(4.dp))
+                Text("TSV書出", maxLines = 1)
+            }
+            OutlinedButton(
+                onClick = { exportJsonLauncher.launch("sumire-user-dictionary.json") },
+                modifier = Modifier
+                    .weight(0.95f)
+                    .testTag("user_dict_export_json_button")
+            ) {
+                Icon(Icons.Default.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("JSON書出", maxLines = 1)
             }
         }
 

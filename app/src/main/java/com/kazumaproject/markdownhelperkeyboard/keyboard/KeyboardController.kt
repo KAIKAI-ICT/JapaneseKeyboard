@@ -70,6 +70,7 @@ interface ImeTarget {
     fun sendEnter()
     val editorConnection: EditorTextConnection? get() = null
     fun showNotice(message: String) {}
+    fun requestVoiceInput(): Boolean = false
 }
 
 data class KeyboardUiState(
@@ -1301,6 +1302,12 @@ class KeyboardController(
         if (currentTarget()?.editorConnection?.performPaste() != true) {
             target?.showNotice("貼り付けできるテキストがありません")
         }
+    }
+
+    fun requestVoiceInput() {
+        clearCommitUndoOnly()
+        clearNextWordSuggestions()
+        target?.requestVoiceInput()
     }
 
     fun moveCursor(delta: Int) {

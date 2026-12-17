@@ -72,6 +72,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.KeyboardCapslock
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.SelectAll
@@ -143,6 +144,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.conversion.CandidateDisplaySpec
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.delete.KeyRepeatSpec
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.editing.SpaceSwipeCursorTracker
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.flick.DeleteKeyFlickStage
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.flick.DeleteKeyTwoStageDetector
 import kotlinx.coroutines.Job
@@ -411,6 +413,10 @@ fun SumireKeyboardPanel(
                     },
                     onDismissNextWords = {
                         controller.dismissNextWordSuggestions()
+                    },
+                    onRequestVoiceInput = {
+                        haptic()
+                        controller.requestVoiceInput()
                     }
                 )
 
@@ -898,7 +904,8 @@ private fun CandidateStripBar(
     onUndoDelete: () -> Unit,
     onUndoCommit: () -> Unit,
     onSelectNextWord: (String) -> Unit,
-    onDismissNextWords: () -> Unit
+    onDismissNextWords: () -> Unit,
+    onRequestVoiceInput: () -> Unit
 ) {
     val hasComposingContent = state.candidates.isNotEmpty() || state.fullComposingDisplay.isNotEmpty()
     val density = LocalDensity.current
@@ -1449,6 +1456,19 @@ private fun CandidateStripBar(
                         tint = palette.keyText,
                         modifier = Modifier.size(19.dp)
                     )
+                }
+                if (settings.showVoiceInputButton) {
+                    IconButton(
+                        onClick = onRequestVoiceInput,
+                        modifier = Modifier.minimumInteractiveComponentSize().size(36.dp).testTag("toolbar_voice_input_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Mic,
+                            contentDescription = "音声入力に切替",
+                            tint = palette.keyText,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
                 }
                 IconButton(
                     onClick = { onToggleDrawer(DrawerTab.CLIPBOARD) },
@@ -2144,7 +2164,14 @@ private fun TenKeyFlickGrid(
                             height = rowH,
                             modifier = Modifier.weight(0.95f),
                             icon = if (state.fullComposingDisplay.isEmpty()) Icons.Default.SpaceBar else null,
-                            contentDesc = "Convert or Space"
+                            contentDesc = "Convert or Space",
+                            spaceSwipeCursor = settings.spaceSwipeCursorEnabled,
+                            spaceSwipeComposingEmpty = state.fullComposingDisplay.isEmpty(),
+                            spaceSwipeStepDp = settings.spaceSwipeStepDp,
+                            onSwipeCursorStep = { delta ->
+                                onStageEntryHaptic()
+                                controller.moveCursor(delta)
+                            }
                         ) { onSpaceHaptic(); controller.onSpaceOrConvert() }
                     }
                 }
@@ -2446,7 +2473,14 @@ private fun NumberPadGrid(
                             height = rowH,
                             modifier = Modifier.weight(0.95f),
                             icon = Icons.Default.SpaceBar,
-                            contentDesc = "Space"
+                            contentDesc = "Space",
+                            spaceSwipeCursor = settings.spaceSwipeCursorEnabled,
+                            spaceSwipeComposingEmpty = state.fullComposingDisplay.isEmpty(),
+                            spaceSwipeStepDp = settings.spaceSwipeStepDp,
+                            onSwipeCursorStep = { delta ->
+                                onStageEntryHaptic()
+                                controller.moveCursor(delta)
+                            }
                         ) { onSpaceHaptic(); controller.onSpaceOrConvert() }
                         else -> ActionKey(
                             keyId = "numpad_right_3",
@@ -3434,7 +3468,14 @@ private fun QwertyKeyboardGrid(
                                     .testTag("qwerty_space_button"),
                                 isSpecial = false,
                                 fontSize = 12.sp,
-                                contentDesc = "Space"
+                                contentDesc = "Space",
+                                spaceSwipeCursor = settings.spaceSwipeCursorEnabled,
+                                spaceSwipeComposingEmpty = state.fullComposingDisplay.isEmpty(),
+                                spaceSwipeStepDp = settings.spaceSwipeStepDp,
+                                onSwipeCursorStep = { delta ->
+                                    onStageEntryHaptic()
+                                    controller.moveCursor(delta)
+                                }
                             ) { onSpaceHaptic(); controller.onQwertySpace() }
                         }
 
@@ -3722,7 +3763,23 @@ private fun GojuonKeyboardGrid(
                 ) {
                     onHaptic(); controller.cycleMode()
                 }
-                ActionKey("gojuon_space", registry, "変換 / 空白", palette, rowH, Modifier.weight(2.6f), isSpecial = false, contentDesc = "Space") {
+                ActionKey(
+                    keyId = "gojuon_space",
+                    registry = registry,
+                    label = "変換 / 空白",
+                    palette = palette,
+                    height = rowH,
+                    modifier = Modifier.weight(2.6f),
+                    isSpecial = false,
+                    contentDesc = "Space",
+                    spaceSwipeCursor = settings.spaceSwipeCursorEnabled,
+                    spaceSwipeComposingEmpty = state.fullComposingDisplay.isEmpty(),
+                    spaceSwipeStepDp = settings.spaceSwipeStepDp,
+                    onSwipeCursorStep = { delta ->
+                        onStageEntryHaptic()
+                        controller.moveCursor(delta)
+                    }
+                ) {
                     onSpaceHaptic(); controller.onSpaceOrConvert()
                 }
                 DeleteActionKey(
@@ -3849,7 +3906,14 @@ private fun CustomFreeFlickGrid(
                     modifier = Modifier.weight(1.45f),
                     isSpecial = false,
                     fontSize = 12.sp,
-                    contentDesc = "Space or Convert"
+                    contentDesc = "Space or Convert",
+                    spaceSwipeCursor = settings.spaceSwipeCursorEnabled,
+                    spaceSwipeComposingEmpty = state.fullComposingDisplay.isEmpty(),
+                    spaceSwipeStepDp = settings.spaceSwipeStepDp,
+                    onSwipeCursorStep = { delta ->
+                        onStageEntryHaptic()
+                        controller.moveCursor(delta)
+                    }
                 ) {
                     onSpaceHaptic(); controller.onSpaceOrConvert()
                 }
@@ -4222,13 +4286,24 @@ private fun ActionKey(
     repeatOnHold: Boolean = false,
     repeatInitialDelayMs: Long = KeyRepeatSpec.CURSOR_INITIAL_DELAY_MS,
     repeatIntervalMs: Long = KeyRepeatSpec.CURSOR_REPEAT_INTERVAL_MS,
+    spaceSwipeCursor: Boolean = false,
+    spaceSwipeComposingEmpty: Boolean = true,
+    spaceSwipeStepDp: Float = 14f,
+    onSwipeCursorStep: ((Int) -> Unit)? = null,
     onClick: () -> Unit
 ) {
     var pressCount by remember(keyId) { mutableIntStateOf(0) }
+    var isSwipingCursor by remember(keyId) { mutableStateOf(false) }
+    val density = LocalDensity.current
+    val swipeStepPx = with(density) { spaceSwipeStepDp.dp.toPx() }
+    val swipeTracker = remember(keyId, swipeStepPx) { SpaceSwipeCursorTracker(stepThresholdPx = swipeStepPx) }
     val repeatScope = rememberCoroutineScope()
     val repeatTracker = remember(keyId) { ActionRepeatTracker() }
     val latestOnClick by rememberUpdatedState(onClick)
     val latestRepeatOnHold by rememberUpdatedState(repeatOnHold)
+    val latestSpaceSwipeEnabled by rememberUpdatedState(spaceSwipeCursor)
+    val latestComposingEmpty by rememberUpdatedState(spaceSwipeComposingEmpty)
+    val latestOnSwipeCursorStep by rememberUpdatedState(onSwipeCursorStep)
 
     DisposableEffect(repeatTracker) {
         onDispose {
@@ -4238,23 +4313,34 @@ private fun ActionKey(
 
     val isPressed = pressCount > 0
     val bg = when {
+        isSwipingCursor -> palette.accentBg.copy(alpha = 0.24f)
         isAccent -> palette.accentBg
         isPressed -> palette.keyPressedBg
         isSpecial -> palette.specialKeyBg
         else -> palette.keyBg
     }
-    val fg = if (isAccent) palette.accentText else palette.keyText
+    val fg = when {
+        isSwipingCursor -> palette.accentBg
+        isAccent -> palette.accentText
+        else -> palette.keyText
+    }
     Box(
         modifier = modifier
             .height(height)
             .clip(RoundedCornerShape(10.dp))
             .background(bg)
-            .border(0.8.dp, palette.border, RoundedCornerShape(10.dp))
+            .border(
+                width = if (isSwipingCursor) 1.2.dp else 0.8.dp,
+                color = if (isSwipingCursor) palette.accentBg else palette.border,
+                shape = RoundedCornerShape(10.dp)
+            )
             .registerSurfaceKey(
                 registry = registry,
                 keyId = keyId,
                 onDown = {
                     pressCount++
+                    swipeTracker.onDown()
+                    isSwipingCursor = false
                     if (latestRepeatOnHold) {
                         repeatTracker.start(
                             scope = repeatScope,
@@ -4264,15 +4350,34 @@ private fun ActionKey(
                         )
                     }
                 },
+                onMove = { dx, dy ->
+                    val swipeHandler = latestOnSwipeCursorStep
+                    if (swipeHandler != null) {
+                        val delta = swipeTracker.onMove(
+                            dx = dx,
+                            dy = dy,
+                            enabled = latestSpaceSwipeEnabled,
+                            composingEmpty = latestComposingEmpty
+                        )
+                        isSwipingCursor = swipeTracker.isActive
+                        if (delta != 0) {
+                            swipeHandler(delta)
+                        }
+                    }
+                },
                 onUp = { _, _ ->
+                    val didSwipe = swipeTracker.onUp()
+                    isSwipingCursor = false
                     val didRepeat = repeatTracker.didRepeat
                     repeatTracker.cancel()
                     pressCount = (pressCount - 1).coerceAtLeast(0)
-                    if (!latestRepeatOnHold || KeyRepeatSpec.shouldTriggerActionOnRelease(didRepeat)) {
+                    if (!didSwipe && (!latestRepeatOnHold || KeyRepeatSpec.shouldTriggerActionOnRelease(didRepeat))) {
                         latestOnClick()
                     }
                 },
                 onCancel = {
+                    swipeTracker.onCancel()
+                    isSwipingCursor = false
                     repeatTracker.cancel()
                     pressCount = (pressCount - 1).coerceAtLeast(0)
                 }
@@ -4286,7 +4391,19 @@ private fun ActionKey(
             },
         contentAlignment = Alignment.Center
     ) {
-        if (icon != null) {
+        if (isSwipingCursor) {
+            Text(
+                text = "◀ 移動 ▶",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = fg,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 2.dp)
+            )
+        } else if (icon != null) {
             Icon(
                 imageVector = icon,
                 contentDescription = contentDesc,
