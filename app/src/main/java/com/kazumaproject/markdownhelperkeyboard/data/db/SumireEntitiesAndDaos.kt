@@ -34,6 +34,9 @@ interface UserDictionaryDao {
     @Query("SELECT * FROM user_dictionary WHERE reading LIKE :prefix || '%' ORDER BY LENGTH(reading) ASC, createdAt DESC LIMIT 20")
     suspend fun findByPrefix(prefix: String): List<UserDictionaryEntity>
 
+    @Query("SELECT * FROM user_dictionary WHERE :reading LIKE '%' || reading || '%' ORDER BY LENGTH(reading) DESC, createdAt DESC LIMIT 40")
+    suspend fun findContainedIn(reading: String): List<UserDictionaryEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entity: UserDictionaryEntity): Long
 
@@ -114,6 +117,9 @@ interface LearnedWordDao {
 
     @Query("SELECT * FROM learned_words WHERE reading LIKE :prefix || '%' ORDER BY usageCount DESC, lastUsedAt DESC LIMIT 12")
     suspend fun findByPrefix(prefix: String): List<LearnedWordEntity>
+
+    @Query("SELECT * FROM learned_words WHERE :reading LIKE '%' || reading || '%' ORDER BY LENGTH(reading) DESC, usageCount DESC, lastUsedAt DESC LIMIT 50")
+    suspend fun findContainedIn(reading: String): List<LearnedWordEntity>
 
     @Query("SELECT * FROM learned_words WHERE reading = :reading AND surface = :surface LIMIT 1")
     suspend fun findExact(reading: String, surface: String): LearnedWordEntity?

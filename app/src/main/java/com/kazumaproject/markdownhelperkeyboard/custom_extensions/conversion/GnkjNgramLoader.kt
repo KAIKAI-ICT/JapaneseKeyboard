@@ -23,13 +23,14 @@ class NgramScorer(
         var adjustment = 0
         if (segments.size == 1) {
             val single = segments[0]
+            if (single == PLACEHOLDER_TOKEN) return 0
             if (single in standaloneUnigrams) adjustment -= STANDALONE_UNIGRAM_BONUS
             if (single in unigrams) adjustment -= UNIGRAM_BONUS
             return adjustment
         }
 
         for (seg in segments) {
-            if (seg in unigrams) {
+            if (seg != PLACEHOLDER_TOKEN && seg in unigrams) {
                 adjustment -= SEGMENT_UNIGRAM_BONUS
             }
         }
@@ -39,7 +40,7 @@ class NgramScorer(
             for (len in 2..maxWindow) {
                 if (start + len > segments.size) break
                 val slice = segments.subList(start, start + len)
-                if (slice in ngrams) {
+                if (!slice.contains(PLACEHOLDER_TOKEN) && slice in ngrams) {
                     adjustment -= when (len) {
                         2 -> BIGRAM_BONUS
                         3 -> TRIGRAM_BONUS
@@ -56,7 +57,7 @@ class NgramScorer(
      * Scores a single exact-dictionary surface candidate (Negative = boost).
      */
     fun scoreSingleSurface(surface: String, isStandalone: Boolean): Int {
-        if (surface.isEmpty()) return 0
+        if (surface.isEmpty() || surface == PLACEHOLDER_TOKEN) return 0
         var adjustment = 0
         if (surface in unigrams) adjustment -= UNIGRAM_BONUS
         if (isStandalone && surface in standaloneUnigrams) adjustment -= STANDALONE_UNIGRAM_BONUS
@@ -67,11 +68,17 @@ class NgramScorer(
      * Suggests high-frequency continuation words following [previousWord] using 2-gram prefix matches.
      */
     fun nextWords(previousWord: String, maxResults: Int = 6): List<String> {
-        if (previousWord.isBlank() || maxResults <= 0) return emptyList()
-        return bigramFirstMap[previousWord]?.take(maxResults).orEmpty()
+        if (previousWord.isBlank() || previousWord == PLACEHOLDER_TOKEN || maxResults <= 0) return emptyList()
+        return bigramFirstMap[previousWord]
+            ?.asSequence()
+            ?.filter { it != PLACEHOLDER_TOKEN }
+            ?.take(maxResults)
+            ?.toList()
+            .orEmpty()
     }
 
     companion object {
+        private const val PLACEHOLDER_TOKEN = "VAR"
         const val UNIGRAM_BONUS = 420
         const val SEGMENT_UNIGRAM_BONUS = 280
         const val STANDALONE_UNIGRAM_BONUS = 520

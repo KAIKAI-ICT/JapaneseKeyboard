@@ -1,6 +1,7 @@
 package com.kazumaproject.markdownhelperkeyboard.ime_service
 
 import android.content.ClipboardManager
+import android.content.Intent
 import android.inputmethodservice.InputMethodService
 import android.view.KeyEvent
 import android.view.View
@@ -29,6 +30,7 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.kazumaproject.markdownhelperkeyboard.MainActivity
 import com.kazumaproject.markdownhelperkeyboard.SumireApplication
 import com.kazumaproject.markdownhelperkeyboard.clipboard_history.ClipboardCapturePolicy
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.delete.EditorTextConnection
@@ -114,6 +116,19 @@ class IMEService : InputMethodService(), LifecycleOwner, ViewModelStoreOwner, Sa
                 showNotice("有効な音声入力が見つかりません（端末設定で音声入力を有効にしてください）")
             }
             return switched
+        }
+
+        override fun openAppSettings() {
+            val intent = Intent(this@IMEService, MainActivity::class.java).apply {
+                action = MainActivity.ACTION_OPEN_SETTINGS
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+                )
+            }
+            startActivity(intent)
+            requestHideSelf(0)
         }
     }
 

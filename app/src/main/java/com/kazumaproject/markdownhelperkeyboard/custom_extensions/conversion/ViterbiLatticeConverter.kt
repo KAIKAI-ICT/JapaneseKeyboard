@@ -34,9 +34,9 @@ data class PartialClauseCandidate(
  */
 object ViterbiLatticeConverter {
 
-    const val DEFAULT_BEAM_WIDTH = 16
-    const val MAX_STATES_PER_RIGHT_ID = 2
-    const val DEFAULT_MAX_RESULTS = 8
+    const val DEFAULT_BEAM_WIDTH = 36
+    const val MAX_STATES_PER_RIGHT_ID = 4
+    const val DEFAULT_MAX_RESULTS = 16
     const val SEGMENT_TIE_BREAKER_COST = 60
     const val UNKNOWN_CHAR_COST = 10500
 

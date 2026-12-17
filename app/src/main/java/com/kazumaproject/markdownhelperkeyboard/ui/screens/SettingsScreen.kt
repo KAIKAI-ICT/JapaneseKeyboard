@@ -82,6 +82,7 @@ import com.kazumaproject.markdownhelperkeyboard.custom_extensions.qwerty.QwertyF
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.theme.CustomThemeColorSlot
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.theme.CustomThemePaletteBuilder
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.theme.CustomThemeProfile
+import com.kazumaproject.markdownhelperkeyboard.data.prefs.KanaKatakanaSwitchMode
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.KeyboardInputMode
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.SumireThemePreset
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.TenKeyInputStyle
@@ -348,9 +349,38 @@ fun SettingsScreen(
                 }
                 Text(
                     text = if (settings.tenKeyLeftKeyAction == TenKeyLeftKeyAction.NUMBER_PAD) {
-                        "「123」タップで即座に数字専用キーボードへ切り替え、1タップで元の配列へ戻れます"
+                        "「123」タップで即座に数字専用キーボードへ切り替え、1タップで元の配列へ戻れます（キーボード切替ボタン長押しでアプリ設定へ移動）"
                     } else {
-                        "従来通り「かな」キーから入力モードを循環切り替えします"
+                        "従来通り「かな」キーから入力モードを循環切り替えします（長押しでアプリ設定へ移動）"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Text("かな入力中の切替ボタン（カタカナ変換）", style = MaterialTheme.typography.bodyMedium)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    KanaKatakanaSwitchMode.entries.forEach { kMode ->
+                        FilterChip(
+                            selected = settings.kanaKatakanaSwitchMode == kMode,
+                            onClick = { viewModel.setKanaKatakanaSwitchMode(kMode) },
+                            label = { Text(kMode.label) },
+                            modifier = Modifier.testTag("kana_katakana_switch_mode_${kMode.name}")
+                        )
+                    }
+                }
+                Text(
+                    text = when (settings.kanaKatakanaSwitchMode) {
+                        KanaKatakanaSwitchMode.CYCLE_FULL_HALF ->
+                            "かな入力〜変換確定前は「カナ」キーになり、タップで 全角カナ → 半角ｶﾅ → ひらがな を順番に切り替えます"
+                        KanaKatakanaSwitchMode.FULL_WIDTH ->
+                            "かな入力〜変換確定前は「カナ」キーになり、タップで全角カタカナとひらがなを切り替えます"
+                        KanaKatakanaSwitchMode.HALF_WIDTH ->
+                            "かな入力〜変換確定前は「ｶﾅ」キーになり、タップで半角カタカナとひらがなを切り替えます"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant

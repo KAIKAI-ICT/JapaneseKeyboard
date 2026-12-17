@@ -6,6 +6,7 @@ import com.kazumaproject.markdownhelperkeyboard.custom_extensions.symbol.RecentS
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.symbol.SymbolCategory
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.theme.CustomThemeProfile
 import com.kazumaproject.markdownhelperkeyboard.data.db.CustomKeySpec
+import com.kazumaproject.markdownhelperkeyboard.data.prefs.KanaKatakanaSwitchMode
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.KeyboardInputMode
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.SumireSettings
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.SumireThemePreset
@@ -26,6 +27,7 @@ class SumireFullBackupCodecTest {
             ),
             defaultMode = KeyboardInputMode.QWERTY_ROMAJI,
             enabledModes = setOf(KeyboardInputMode.TENKEY_FLICK, KeyboardInputMode.QWERTY_ROMAJI),
+            kanaKatakanaSwitchMode = KanaKatakanaSwitchMode.HALF_WIDTH,
             kanaFullWidthSpace = true,
             ngramScoringEnabled = false,
             englishSpellCorrectionEnabled = true,
@@ -78,6 +80,7 @@ class SumireFullBackupCodecTest {
         assertEquals(originalSettings.customThemeProfile, restoredSettings.customThemeProfile)
         assertEquals(originalSettings.defaultMode, restoredSettings.defaultMode)
         assertEquals(originalSettings.enabledModes, restoredSettings.enabledModes)
+        assertEquals(originalSettings.kanaKatakanaSwitchMode, restoredSettings.kanaKatakanaSwitchMode)
         assertEquals(originalSettings.ngramScoringEnabled, restoredSettings.ngramScoringEnabled)
         assertEquals(originalSettings.spaceSwipeStepDp, restoredSettings.spaceSwipeStepDp, 0.01f)
         assertEquals(originalSettings.showVoiceInputButton, restoredSettings.showVoiceInputButton)

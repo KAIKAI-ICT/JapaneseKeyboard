@@ -91,7 +91,8 @@ object PetalKeyMaps {
                 subHint = "いうえお",
                 stages = listOf(
                     PetalStageLayout("あ", "あ", "い", "う", "え", "お"),
-                    PetalStageLayout("ぁ", "ぁ", "ぃ", "ぅ", "ぇ", "ぉ")
+                    PetalStageLayout("ぁ", "ぁ", "ぃ", "ぅ", "ぇ", "ぉ"),
+                    PetalStageLayout("ヴ", "ヴ", "ぃ", "ヴ", "ぇ", "ぉ")
                 )
             ),
             PetalKeySpec(
@@ -121,7 +122,7 @@ object PetalKeyMaps {
                 stages = listOf(
                     PetalStageLayout("た", "た", "ち", "つ", "て", "と"),
                     PetalStageLayout("だ", "だ", "ぢ", "づ", "で", "ど"),
-                    PetalStageLayout("っ", "た", "ち", "っ", "て", "と")
+                    PetalStageLayout("っ", "っ", "ち", "っ", "て", "と")
                 )
             ),
             PetalKeySpec(
@@ -177,8 +178,8 @@ object PetalKeyMaps {
         label = "わ",
         subHint = "をんー",
         stages = listOf(
-            PetalStageLayout("わ", "わ", "を", "ん", "ー", "〜"),
-            PetalStageLayout("ゎ", "ゎ", "を", "ん", "ー", "〜")
+            PetalStageLayout("わ", "わ", "を", "ん", "〜", "ー"),
+            PetalStageLayout("ゎ", "ゎ", "を", "ん", "〜", "ー")
         )
     )
 
