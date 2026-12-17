@@ -44,17 +44,23 @@ object RomajiConverter {
 
         // Foreign / extended
         put("fa", "ふぁ"); put("fi", "ふぃ"); put("fe", "ふぇ"); put("fo", "ふぉ")
+        put("fya", "ふゃ"); put("fyu", "ふゅ"); put("fyo", "ふょ")
+        put("vya", "ゔゃ"); put("vyu", "ゔゅ"); put("vyo", "ゔょ")
         put("tsa", "つぁ"); put("tsi", "つぃ"); put("tse", "つぇ"); put("tso", "つぉ")
-        put("thi", "てぃ"); put("dhi", "でぃ"); put("twu", "とぅ"); put("dwu", "どぅ")
-        put("whi", "うぃ"); put("whe", "うぇ"); put("who", "うぉ")
+        put("tha", "てゃ"); put("thi", "てぃ"); put("thu", "てゅ"); put("the", "てぇ"); put("tho", "てょ")
+        put("dha", "でゃ"); put("dhi", "でぃ"); put("dhu", "でゅ"); put("dhe", "でぇ"); put("dho", "でょ")
+        put("twu", "とぅ"); put("dwu", "どぅ")
+        put("wha", "うぁ"); put("whi", "うぃ"); put("whu", "う"); put("whe", "うぇ"); put("who", "うぉ")
+        put("wyi", "ゐ"); put("wye", "ゑ")
 
         // Small kana
         put("xa", "ぁ"); put("xi", "ぃ"); put("xu", "ぅ"); put("xe", "ぇ"); put("xo", "ぉ")
         put("la", "ぁ"); put("li", "ぃ"); put("lu", "ぅ"); put("le", "ぇ"); put("lo", "ぉ")
-        put("xya", "ゃ"); put("xyu", "ゅ"); put("xyo", "ょ")
-        put("lya", "ゃ"); put("lyu", "ゅ"); put("lyo", "ょ")
+        put("xya", "ゃ"); put("xyi", "ぃ"); put("xyu", "ゅ"); put("xye", "ぇ"); put("xyo", "ょ")
+        put("lya", "ゃ"); put("lyi", "ぃ"); put("lyu", "ゅ"); put("lye", "ぇ"); put("lyo", "ょ")
         put("xtu", "っ"); put("xtsu", "っ"); put("ltu", "っ"); put("ltsu", "っ")
         put("xwa", "ゎ"); put("lwa", "ゎ")
+        put("xka", "ヵ"); put("lka", "ヵ"); put("xke", "ヶ"); put("lke", "ヶ")
 
         // N & Punctuation
         put("nn", "ん"); put("n'", "ん"); put("xn", "ん")

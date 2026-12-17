@@ -12,6 +12,7 @@ import com.kazumaproject.markdownhelperkeyboard.custom_extensions.symbol.RecentS
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.symbol.SymbolCategory
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.theme.CustomThemeProfile
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.touch.TouchOffsetResolver
+import com.kazumaproject.markdownhelperkeyboard.data.prefs.KanaKatakanaSwitchMode
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.KeyboardInputMode
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.SumireSettings
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.SumireThemePreset
@@ -62,6 +63,7 @@ data class SumireSettingsBackupSnapshot(
     val enabledModes: List<String> = InputModeManager.DEFAULT_ENABLED_MODES.map { it.name },
     val tenKeyInputStyle: String = TenKeyInputStyle.STANDARD_FIVE_WAY.name,
     val tenKeyLeftKeyAction: String = TenKeyLeftKeyAction.NUMBER_PAD.name,
+    val kanaKatakanaSwitchMode: String = KanaKatakanaSwitchMode.CYCLE_FULL_HALF.name,
     val showToolbarModeChip: Boolean = true,
     val numberPadFullWidthDigits: Boolean = false,
     val kanaFullWidthSpace: Boolean = true,
@@ -166,6 +168,7 @@ object SumireFullBackupCodec {
             enabledModes = settings.enabledModes.map { it.name },
             tenKeyInputStyle = settings.tenKeyInputStyle.name,
             tenKeyLeftKeyAction = settings.tenKeyLeftKeyAction.name,
+            kanaKatakanaSwitchMode = settings.kanaKatakanaSwitchMode.name,
             showToolbarModeChip = settings.showToolbarModeChip,
             numberPadFullWidthDigits = settings.numberPadFullWidthDigits,
             kanaFullWidthSpace = settings.kanaFullWidthSpace,
@@ -239,6 +242,8 @@ object SumireFullBackupCodec {
                 ?: TenKeyInputStyle.STANDARD_FIVE_WAY,
             tenKeyLeftKeyAction = TenKeyLeftKeyAction.entries.firstOrNull { it.name == snapshot.tenKeyLeftKeyAction }
                 ?: TenKeyLeftKeyAction.NUMBER_PAD,
+            kanaKatakanaSwitchMode = KanaKatakanaSwitchMode.entries.firstOrNull { it.name == snapshot.kanaKatakanaSwitchMode }
+                ?: KanaKatakanaSwitchMode.CYCLE_FULL_HALF,
             showToolbarModeChip = snapshot.showToolbarModeChip,
             numberPadFullWidthDigits = snapshot.numberPadFullWidthDigits,
             kanaFullWidthSpace = snapshot.kanaFullWidthSpace,

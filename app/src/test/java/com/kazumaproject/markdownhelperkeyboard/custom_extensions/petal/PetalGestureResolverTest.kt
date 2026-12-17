@@ -179,10 +179,33 @@ class PetalGestureResolverTest {
     fun smallKanaAndUnmodifiedRowsBehavePerSpecification() {
         val resolver = PetalGestureResolver(centerRadiusPx = 24f)
 
-        // あ row: Down flick -> "ぁ"
+        // あ row: Down -> "ぁ", Down -> Center -> "ヴ", Up -> Down -> Center -> "ヴ", Down -> Up -> Down -> "ヴ"
         val aKey = PetalKeyMaps.findById("a")!!
         resolver.onDown()
+        val aDown = resolver.onMove(0f, 36f, aKey)
+        assertEquals("ヴ", aKey.centerCharFor(aDown.state.stageIndex, aDown.state.selectedVowelIndex))
         assertEquals("ぁ", resolver.onUp(0f, 36f, aKey))
+
+        resolver.onDown()
+        resolver.onMove(0f, 36f, aKey)
+        assertEquals("ヴ", resolver.onUp(0f, 0f, aKey))
+
+        resolver.onDown()
+        resolver.onMove(0f, -50f, aKey)
+        resolver.onMove(0f, 36f, aKey)
+        assertEquals("ヴ", resolver.onUp(0f, 0f, aKey))
+
+        resolver.onDown()
+        resolver.onMove(0f, 36f, aKey)
+        resolver.onMove(0f, -50f, aKey)
+        assertEquals("ヴ", resolver.onUp(0f, 36f, aKey))
+
+        // た row: Down -> "だ", Down -> Center -> "っ"
+        val taKey = PetalKeyMaps.findById("ta")!!
+        resolver.onDown()
+        val taDown = resolver.onMove(0f, 36f, taKey)
+        assertEquals("っ", taKey.centerCharFor(taDown.state.stageIndex, taDown.state.selectedVowelIndex))
+        assertEquals("っ", resolver.onUp(0f, 0f, taKey))
 
         // や row: 清音 -> 小書き
         val yaKey = PetalKeyMaps.findById("ya")!!
@@ -192,10 +215,16 @@ class PetalGestureResolverTest {
         resolver.onDown()
         assertEquals("ゃ", resolver.onUp(0f, 36f, yaKey))
 
-        // わ row: 清音 -> 小書き
+        // わ row: 清音 -> 小書き、右上 = "〜"、右 = "ー"
         val waKey = PetalKeyMaps.findById("wa")!!
         resolver.onDown()
         assertEquals("ゎ", resolver.onUp(0f, 36f, waKey))
+        val (waUrX, waUrY) = pointAt(50f, 315f)
+        resolver.onDown()
+        assertEquals("〜", resolver.onUp(waUrX, waUrY, waKey))
+        val (waRX, waRY) = pointAt(50f, 0f)
+        resolver.onDown()
+        assertEquals("ー", resolver.onUp(waRX, waRY, waKey))
 
         // な row: no modifier cycle (stageChanged = false, stays stage 0)
         val naKey = PetalKeyMaps.findById("na")!!

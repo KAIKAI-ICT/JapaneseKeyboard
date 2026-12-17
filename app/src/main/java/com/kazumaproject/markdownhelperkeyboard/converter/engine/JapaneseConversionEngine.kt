@@ -25,6 +25,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.NumeralCounterOrthography
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.buildRomajiCandidates
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.conversion.EnglishSpellCorrector
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.conversion.FullNameCandidateBuilder
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.conversion.KanaTypoCorrector
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.conversion.LatticeEdge
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.conversion.LiveConversionPolicy
@@ -32,6 +33,7 @@ import com.kazumaproject.markdownhelperkeyboard.custom_extensions.conversion.Nex
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.conversion.ViterbiLatticeConverter
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.conversion.ZeroQueryDictionary
 import com.kazumaproject.markdownhelperkeyboard.data.SumireRepository
+import com.kazumaproject.markdownhelperkeyboard.data.db.LearnedWordEntity
 import com.kazumaproject.markdownhelperkeyboard.data.db.UserDictionaryEntity
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.SumireSettings
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.datetime.KanaReadingDateTimeConverter
@@ -54,7 +56,8 @@ class JapaneseConversionEngine(
         input: String,
         settings: SumireSettings = SumireSettings(),
         isEnglishMode: Boolean = false,
-        rawRomajiInput: String = ""
+        rawRomajiInput: String = "",
+        previousWord: String = ""
     ): List<Candidate> = withContext(Dispatchers.Default) {
         if (input.isEmpty()) return@withContext emptyList()
 
@@ -76,6 +79,11 @@ class JapaneseConversionEngine(
         }
 
         // 2. Learned Words (user history boost)
+        val containedLearnedWords = if (settings.enableLearning) {
+            repository.findLearnedWordsContainedIn(input)
+        } else {
+            emptyList()
+        }
         if (settings.enableLearning) {
             val learned = repository.findLearnedWords(input)
             learned.forEachIndexed { idx, item ->
@@ -92,8 +100,9 @@ class JapaneseConversionEngine(
             }
         }
 
-        // 3. User Dictionary (forward prefix match)
+        // 3. User Dictionary (forward prefix match + contained words for lattice & full-name splits)
         val userWords = repository.findUserWordsByPrefix(input)
+        val containedUserWords = repository.findUserWordsContainedIn(input)
         userWords.forEachIndexed { idx, uw ->
             val exact = uw.reading == input
             candidates += Candidate(
@@ -124,9 +133,10 @@ class JapaneseConversionEngine(
             val sys = dictStore.systemDict
             val posTable = dictStore.posTable
             val conn = dictStore.connectionMatrix
+            val segmenter = if (settings.ngramScoringEnabled) dictStore.segmenterTable else null
             val ngramScorer = if (settings.ngramScoringEnabled) dictStore.ngramScorer else null
             if (sys != null) {
-                val exactHits = sys.exactSearch(input, limit = 16)
+                val exactHits = sys.exactSearch(input, limit = 32)
                 exactHits.forEach { hit ->
                     val lid = posTable?.leftId(hit.posIndex, LatticeEdge.DEFAULT_POS_ID)
                         ?: LatticeEdge.DEFAULT_POS_ID
@@ -134,12 +144,17 @@ class JapaneseConversionEngine(
                         ?: LatticeEdge.DEFAULT_POS_ID
                     val bosCost = if (conn != null && lid in 0 until conn.matrixSize) conn.cost(0, lid) else 0
                     val eosCost = if (conn != null && rid in 0 until conn.matrixSize) conn.cost(rid, 0) else 0
+                    val segAdj = if (segmenter != null) {
+                        segmenter.boundaryCostAdjustment(0, lid) + segmenter.boundaryCostAdjustment(rid, 0)
+                    } else {
+                        0
+                    }
                     val ngramBonus = ngramScorer?.scoreSingleSurface(hit.surface, isStandalone = true) ?: 0
                     candidates += Candidate(
                         string = hit.surface,
                         type = CANDIDATE_TYPE_EXACT_DICTIONARY,
                         length = len.toUByte(),
-                        score = hit.cost + bosCost + eosCost + 3000 + ngramBonus,
+                        score = hit.cost + bosCost + eosCost + segAdj + 3000 + ngramBonus,
                         yomi = input,
                         leftId = lid.toShort(),
                         rightId = rid.toShort(),
@@ -153,14 +168,28 @@ class JapaneseConversionEngine(
                     candidates += buildSegmentedCandidates(
                         sys = sys,
                         input = input,
-                        prefixUserWords = userWords,
+                        containedUserWords = containedUserWords,
+                        containedLearnedWords = containedLearnedWords,
                         useNgramAndSegmenter = settings.ngramScoringEnabled
+                    )
+                }
+
+                // Full-name (surname + given name) candidate builder combining learned history, user dict & Mozc person names
+                if (len >= 3) {
+                    candidates += FullNameCandidateBuilder.build(
+                        input = input,
+                        sys = sys,
+                        posTable = posTable,
+                        conn = conn,
+                        segmenter = segmenter,
+                        containedUserWords = containedUserWords,
+                        containedLearnedWords = containedLearnedWords
                     )
                 }
 
                 // Predictive completions for prefixes
                 if (len in 1..14) {
-                    val predHits = sys.predictiveSearch(input, maxTerms = 12, limitPerTerm = 3)
+                    val predHits = sys.predictiveSearch(input, maxTerms = 14, limitPerTerm = 4)
                     predHits.forEach { hit ->
                         val ngramBonus = ngramScorer?.scoreSingleSurface(hit.surface, isStandalone = false) ?: 0
                         candidates += Candidate(
@@ -460,10 +489,27 @@ class JapaneseConversionEngine(
             candidates += buildRomajiCandidates(len, input)
         }
 
+        // Apply previous-word context bigram boost for multi-word flow
+        val contextBoosted = if (!isEnglishMode && previousWord.isNotBlank()) {
+            val learnedNext = if (settings.enableLearning) {
+                repository.findLearnedBigramNextWords(previousWord)
+            } else {
+                emptyList()
+            }
+            val ngramNext = if (settings.ngramScoringEnabled) {
+                dictStore.ngramScorer?.nextWords(previousWord, maxResults = 12).orEmpty()
+            } else {
+                emptyList()
+            }
+            applyContextBigramBoost(candidates, learnedNext, ngramNext)
+        } else {
+            candidates
+        }
+
         // Normalize numeral+counter candidates using preserved Sumire NumeralCounterOrthography
         val normalized = NumeralCounterOrthography.normalize(
             input = input,
-            candidates = candidates
+            candidates = contextBoosted
         )
 
         // Deduplicate by commitText + display label (so [文字], [TeX], and partial clause chips remain distinct)
@@ -550,7 +596,8 @@ class JapaneseConversionEngine(
     private fun buildSegmentedCandidates(
         sys: LoudsTripleDictionary,
         input: String,
-        prefixUserWords: List<UserDictionaryEntity>,
+        containedUserWords: List<UserDictionaryEntity>,
+        containedLearnedWords: List<LearnedWordEntity>,
         useNgramAndSegmenter: Boolean
     ): List<Candidate> {
         val n = input.length
@@ -563,8 +610,15 @@ class JapaneseConversionEngine(
         val paths = ViterbiLatticeConverter.convert(
             reading = input,
             edgesAt = { startIndex ->
-                val edges = ArrayList<LatticeEdge>(24)
-                val prefixHits = sys.commonPrefixSearch(input, startIndex = startIndex, limitPerLength = 10)
+                val edges = ArrayList<LatticeEdge>(36)
+                val prefixHits = sys.commonPrefixSearch(
+                    text = input,
+                    startIndex = startIndex,
+                    extraPredicate = if (posTable != null) ({ posTable.isPersonName(it) }) else null,
+                    extraLimit = 6
+                ) { segLen ->
+                    if (segLen <= 2) 28 else 18
+                }
                 for ((endIdx, hits) in prefixHits) {
                     for (h in hits) {
                         val lid = posTable?.leftId(h.posIndex, LatticeEdge.DEFAULT_POS_ID)
@@ -582,17 +636,43 @@ class JapaneseConversionEngine(
                         )
                     }
                 }
-                if (startIndex == 0 && prefixUserWords.isNotEmpty()) {
-                    for (uw in prefixUserWords) {
-                        val endIdx = uw.reading.length
-                        if (endIdx in 1..n && input.startsWith(uw.reading)) {
+                if (containedUserWords.isNotEmpty()) {
+                    for (uw in containedUserWords) {
+                        val endIdx = startIndex + uw.reading.length
+                        if (endIdx <= n && input.startsWith(uw.reading, startIndex)) {
+                            val uwPosId = userDictPosId(uw.pos)
                             edges.add(
                                 LatticeEdge(
                                     endIndex = endIdx,
                                     surface = uw.word,
-                                    wordCost = 1200,
-                                    leftId = LatticeEdge.DEFAULT_POS_ID,
-                                    rightId = LatticeEdge.DEFAULT_POS_ID
+                                    wordCost = 1100,
+                                    leftId = uwPosId,
+                                    rightId = uwPosId
+                                )
+                            )
+                        }
+                    }
+                }
+                if (containedLearnedWords.isNotEmpty()) {
+                    for (lw in containedLearnedWords) {
+                        val endIdx = startIndex + lw.reading.length
+                        if (endIdx <= n && input.startsWith(lw.reading, startIndex)) {
+                            val matched = sys.exactSearch(lw.reading, limit = 16).firstOrNull { it.surface == lw.surface }
+                            val lid = matched?.let { posTable?.leftId(it.posIndex, LatticeEdge.DEFAULT_POS_ID) }
+                                ?: LatticeEdge.DEFAULT_POS_ID
+                            val rid = matched?.let { posTable?.rightId(it.posIndex, LatticeEdge.DEFAULT_POS_ID) }
+                                ?: LatticeEdge.DEFAULT_POS_ID
+                            val learnedCost = minOf(
+                                (matched?.cost ?: 2200) - 900,
+                                1500 - (lw.usageCount * 100).coerceAtMost(600)
+                            ).coerceAtLeast(500)
+                            edges.add(
+                                LatticeEdge(
+                                    endIndex = endIdx,
+                                    surface = lw.surface,
+                                    wordCost = learnedCost,
+                                    leftId = lid,
+                                    rightId = rid
                                 )
                             )
                         }
@@ -662,6 +742,51 @@ class JapaneseConversionEngine(
             )
         }
         return out
+    }
+
+    private fun applyContextBigramBoost(
+        candidates: List<Candidate>,
+        learnedNext: List<String>,
+        ngramNext: List<String>
+    ): List<Candidate> {
+        if (learnedNext.isEmpty() && ngramNext.isEmpty()) return candidates
+        val learnedRankBonus = HashMap<String, Int>(learnedNext.size)
+        learnedNext.forEachIndexed { idx, word ->
+            learnedRankBonus.putIfAbsent(word, (750 - idx * 80).coerceAtLeast(300))
+        }
+        val ngramRankBonus = HashMap<String, Int>(ngramNext.size)
+        ngramNext.forEachIndexed { idx, word ->
+            ngramRankBonus.putIfAbsent(word, (420 - idx * 30).coerceAtLeast(180))
+        }
+        return candidates.map { cand ->
+            val eligible = cand.type == CANDIDATE_TYPE_EXACT_DICTIONARY ||
+                cand.type == CANDIDATE_TYPE_CONVERSION ||
+                cand.type == CANDIDATE_TYPE_PREDICTION ||
+                cand.type == CANDIDATE_TYPE_LEARNED_DICTIONARY
+            if (!eligible) return@map cand
+            val firstSegment = cand.conversionSegments.firstOrNull()?.output
+            val bonus = learnedRankBonus[cand.string]
+                ?: firstSegment?.let { learnedRankBonus[it] }
+                ?: ngramRankBonus[cand.string]
+                ?: firstSegment?.let { ngramRankBonus[it] }
+                ?: 0
+            if (bonus > 0) {
+                cand.copy(score = (cand.score - bonus).coerceAtLeast(200))
+            } else {
+                cand
+            }
+        }
+    }
+
+    private fun userDictPosId(pos: String): Int = when {
+        pos.contains("人名") -> 1921
+        pos.contains("地名") || pos.contains("地域") -> 1924
+        pos.contains("サ変") -> 1841
+        pos.contains("動詞") -> 763
+        pos.contains("副詞") -> 12
+        pos.contains("感動詞") -> 2591
+        pos.contains("記号") -> 2644
+        else -> LatticeEdge.DEFAULT_POS_ID
     }
 
     companion object {

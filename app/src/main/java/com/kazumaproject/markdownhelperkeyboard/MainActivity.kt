@@ -1,5 +1,6 @@
 package com.kazumaproject.markdownhelperkeyboard
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -32,7 +33,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -75,26 +78,45 @@ class MainActivity : ComponentActivity() {
         SumireViewModel.Factory(application as SumireApplication)
     }
 
+    private var openSettingsNonce by mutableIntStateOf(0)
+
     @OptIn(ExperimentalMaterial3WindowSizeClassApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent?.action == ACTION_OPEN_SETTINGS) {
+            openSettingsNonce++
+        }
         enableEdgeToEdge()
         setContent {
             val windowSizeClass = calculateWindowSizeClass(this)
             SumireAppTheme {
                 SumireMainScaffold(
                     viewModel = viewModel,
-                    useNavRail = windowSizeClass.widthSizeClass != WindowWidthSizeClass.Compact
+                    useNavRail = windowSizeClass.widthSizeClass != WindowWidthSizeClass.Compact,
+                    openSettingsRequestKey = openSettingsNonce
                 )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.action == ACTION_OPEN_SETTINGS) {
+            openSettingsNonce++
+        }
+    }
+
+    companion object {
+        const val ACTION_OPEN_SETTINGS = "com.kazumaproject.markdownhelperkeyboard.OPEN_SETTINGS"
     }
 }
 
 @Composable
 private fun SumireMainScaffold(
     viewModel: SumireViewModel,
-    useNavRail: Boolean
+    useNavRail: Boolean,
+    openSettingsRequestKey: Int
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -138,6 +160,17 @@ private fun SumireMainScaffold(
             }
             launchSingleTop = true
             restoreState = true
+        }
+    }
+
+    DisposableEffect(viewModel, navController) {
+        viewModel.setOpenAppSettingsHandler { navigateTo(SettingsRoute) }
+        onDispose { viewModel.setOpenAppSettingsHandler(null) }
+    }
+
+    LaunchedEffect(openSettingsRequestKey) {
+        if (openSettingsRequestKey > 0) {
+            navigateTo(SettingsRoute)
         }
     }
 

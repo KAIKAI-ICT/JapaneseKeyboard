@@ -2,6 +2,7 @@ package com.kazumaproject.markdownhelperkeyboard.converter.engine
 
 import android.content.Context
 import android.util.Log
+import com.kazumaproject.core.domain.extensions.hiraganaToKatakana
 import com.kazumaproject.markdownhelperkeyboard.converter.ConnectionMatrix
 import com.kazumaproject.markdownhelperkeyboard.converter.bitset.SuccinctBitVector
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.conversion.GnkjNgramLoader
@@ -37,6 +38,28 @@ class PosTable(
         return if (idx in rightIds.indices) rightIds[idx].toInt() else defaultId
     }
 
+    fun isPersonName(posIndex: Short): Boolean {
+        val idx = posIndex.toInt()
+        if (idx !in leftIds.indices) return false
+        val l = leftIds[idx].toInt()
+        val r = rightIds[idx].toInt()
+        return l in 1921..1923 || r in 1921..1923
+    }
+
+    fun isSurname(posIndex: Short): Boolean {
+        val idx = posIndex.toInt()
+        if (idx !in leftIds.indices) return false
+        val l = leftIds[idx].toInt()
+        return l == 1923 || l == 1921
+    }
+
+    fun isGivenName(posIndex: Short): Boolean {
+        val idx = posIndex.toInt()
+        if (idx !in leftIds.indices) return false
+        val l = leftIds[idx].toInt()
+        return l == 1922 || l == 1921
+    }
+
     companion object {
         fun loadFromStream(input: InputStream): PosTable {
             return ObjectInputStream(BufferedInputStream(input)).use { ois ->
@@ -65,7 +88,8 @@ class LoudsTripleDictionary(
     private val tokenPosIndices: ShortArray,
     private val tokenWordCosts: IntArray,
     private val tokenNodeIds: IntArray,
-    private val tokenBvVec: SuccinctBitVector
+    private val tokenBvVec: SuccinctBitVector,
+    private val hasPosIndices: Boolean = true
 ) {
     private fun yomiChildrenRange(pos: Int): Triple<Int, Int, Int>? {
         if (pos < 0) return null
@@ -113,12 +137,26 @@ class LoudsTripleDictionary(
         return sb.reverse().toString()
     }
 
-    private fun tokensForTermId(termId: Int, yomi: String, limit: Int): List<DictHit> {
+    private fun resolveSurface(tokenNodeId: Int, yomi: String): String = when {
+        tokenNodeId == NODE_ID_SAME_AS_YOMI -> yomi
+        tokenNodeId == NODE_ID_KATAKANA_OR_YOMI ->
+            if (hasPosIndices) yomi.hiraganaToKatakana() else yomi
+        tokenNodeId > 0 -> tangoGetLetter(tokenNodeId)
+        else -> ""
+    }
+
+    private fun tokensForTermId(
+        termId: Int,
+        yomi: String,
+        limit: Int,
+        extraPredicate: ((posIndex: Short) -> Boolean)? = null,
+        extraLimit: Int = 0
+    ): List<DictHit> {
         if (termId < 1 || limit <= 0) return emptyList()
         val startSel0 = tokenBvVec.select0(termId)
         if (startSel0 < 0) return emptyList()
         val startRank = (startSel0 + 1) - termId
-        val nextZero = findNextZero(startSel0 + 1)
+        val nextZero = tokenBvVec.select0(termId + 1)
         val endRank = minOf(
             tokenWordCosts.size,
             if (nextZero < 0) tokenWordCosts.size else startRank + (nextZero - startSel0 - 1)
@@ -131,10 +169,10 @@ class LoudsTripleDictionary(
             sortedRanks.sortWith(compareBy { tokenWordCosts[it] })
         }
         val takeCount = minOf(limit, count)
-        val out = ArrayList<DictHit>(takeCount)
+        val out = ArrayList<DictHit>(takeCount + extraLimit.coerceAtLeast(0))
         for (i in 0 until takeCount) {
             val rank = sortedRanks[i]
-            val surface = tangoGetLetter(tokenNodeIds[rank])
+            val surface = resolveSurface(tokenNodeIds[rank], yomi)
             if (surface.isNotEmpty()) {
                 out.add(
                     DictHit(
@@ -146,20 +184,36 @@ class LoudsTripleDictionary(
                 )
             }
         }
+        if (extraPredicate != null && extraLimit > 0 && count > takeCount) {
+            var addedExtra = 0
+            for (i in takeCount until count) {
+                val rank = sortedRanks[i]
+                val posIdx = tokenPosIndices[rank]
+                if (!extraPredicate(posIdx)) continue
+                val surface = resolveSurface(tokenNodeIds[rank], yomi)
+                if (surface.isNotEmpty()) {
+                    out.add(
+                        DictHit(
+                            yomi = yomi,
+                            surface = surface,
+                            cost = tokenWordCosts[rank],
+                            posIndex = posIdx
+                        )
+                    )
+                    addedExtra++
+                    if (addedExtra >= extraLimit) break
+                }
+            }
+        }
         return out
     }
 
-    private fun findNextZero(fromBit: Int): Int {
-        val maxSize = tokenBvVec.size()
-        var p = fromBit
-        while (p < maxSize) {
-            if (tokenBvVec.rank0(p) > tokenBvVec.rank0(p - 1)) return p
-            p++
-        }
-        return -1
-    }
-
-    fun exactSearch(yomi: String, limit: Int = 24): List<DictHit> {
+    fun exactSearch(
+        yomi: String,
+        limit: Int = 24,
+        extraPredicate: ((posIndex: Short) -> Boolean)? = null,
+        extraLimit: Int = 0
+    ): List<DictHit> {
         if (yomi.isEmpty()) return emptyList()
         var pos = 0
         for (ch in yomi) {
@@ -168,10 +222,19 @@ class LoudsTripleDictionary(
         }
         val termId = yomiGetTermId(pos)
         if (termId < 0) return emptyList()
-        return tokensForTermId(termId, yomi, limit)
+        return tokensForTermId(termId, yomi, limit, extraPredicate, extraLimit)
     }
 
-    fun commonPrefixSearch(text: String, startIndex: Int = 0, limitPerLength: Int = 8): List<Pair<Int, List<DictHit>>> {
+    fun commonPrefixSearch(text: String, startIndex: Int = 0, limitPerLength: Int = 8): List<Pair<Int, List<DictHit>>> =
+        commonPrefixSearch(text = text, startIndex = startIndex) { limitPerLength }
+
+    fun commonPrefixSearch(
+        text: String,
+        startIndex: Int = 0,
+        extraPredicate: ((posIndex: Short) -> Boolean)? = null,
+        extraLimit: Int = 0,
+        limitForLength: (length: Int) -> Int
+    ): List<Pair<Int, List<DictHit>>> {
         if (startIndex >= text.length) return emptyList()
         val results = ArrayList<Pair<Int, List<DictHit>>>()
         var pos = 0
@@ -183,7 +246,8 @@ class LoudsTripleDictionary(
             yomiBuf.append(ch)
             val termId = yomiGetTermId(pos)
             if (termId >= 1) {
-                val hits = tokensForTermId(termId, yomiBuf.toString(), limitPerLength)
+                val limit = limitForLength(yomiBuf.length).coerceAtLeast(1)
+                val hits = tokensForTermId(termId, yomiBuf.toString(), limit, extraPredicate, extraLimit)
                 if (hits.isNotEmpty()) {
                     results.add((i + 1) to hits)
                 }
@@ -234,6 +298,9 @@ class LoudsTripleDictionary(
     }
 
     companion object {
+        const val NODE_ID_SAME_AS_YOMI = -2
+        const val NODE_ID_KATAKANA_OR_YOMI = -1
+
         fun loadFromStreams(
             yomiStream: InputStream,
             tangoStream: InputStream,
@@ -252,17 +319,20 @@ class LoudsTripleDictionary(
                 val labels = ois.readObject() as CharArray
                 Triple(lbs, isLeaf, labels)
             }
+            var parsedHasPosIndices = true
             val (posIndices, wordCosts, nodeIds, tokBv) = ObjectInputStream(BufferedInputStream(tokenStream)).use { ois ->
                 val obj1 = ois.readObject() as ShortArray
                 val obj2 = ois.readObject()
                 val obj3 = ois.readObject()
                 if (obj3 is BitSet && obj2 is IntArray) {
                     // 3-object token stream (e.g. english/token.dat.zip): (wordCosts, nodeIds, tokBv)
+                    parsedHasPosIndices = false
                     val costs = IntArray(obj1.size) { obj1[it].toInt() }
                     val pos = ShortArray(costs.size)
                     Quad(pos, costs, obj2, obj3)
                 } else {
                     // 4-object token stream (e.g. system/token.dat.zip): (posIndices, wordCosts, nodeIds, tokBv)
+                    parsedHasPosIndices = true
                     val costsArr = obj2 as ShortArray
                     val costs = IntArray(costsArr.size) { costsArr[it].toInt() }
                     val nodes = obj3 as IntArray
@@ -282,7 +352,8 @@ class LoudsTripleDictionary(
                 tokenPosIndices = posIndices,
                 tokenWordCosts = wordCosts,
                 tokenNodeIds = nodeIds,
-                tokenBvVec = SuccinctBitVector(tokBv)
+                tokenBvVec = SuccinctBitVector(tokBv),
+                hasPosIndices = parsedHasPosIndices
             )
         }
     }

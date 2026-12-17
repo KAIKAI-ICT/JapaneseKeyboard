@@ -1,8 +1,13 @@
 package com.kazumaproject.markdownhelperkeyboard.keyboard
 
 import com.kazumaproject.core.domain.extensions.cycleKanaModifier
+import com.kazumaproject.core.domain.extensions.hiraganaToHalfWidthKatakana
+import com.kazumaproject.core.domain.extensions.hiraganaToKatakana
 import com.kazumaproject.markdownhelperkeyboard.candidate_order.model.CandidateOrderScope
 import com.kazumaproject.markdownhelperkeyboard.clipboard_history.database.ClipboardHistoryItem
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_HALF_WIDTH_KATAKANA
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_KANA_LITERAL
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_KATAKANA
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_PARTIAL
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.JapaneseConversionEngine
@@ -40,6 +45,7 @@ import com.kazumaproject.markdownhelperkeyboard.data.SumireRepository
 import com.kazumaproject.markdownhelperkeyboard.data.db.CustomKeySpec
 import com.kazumaproject.markdownhelperkeyboard.data.db.CustomKeyboardEntity
 import com.kazumaproject.markdownhelperkeyboard.data.db.UserTemplateEntity
+import com.kazumaproject.markdownhelperkeyboard.data.prefs.KanaKatakanaSwitchMode
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.KeyboardInputMode
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.SumireSettings
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.TenKeyInputStyle
@@ -62,6 +68,12 @@ enum class DrawerTab(val label: String) {
     MARKDOWN("Markdown")
 }
 
+enum class ComposingKatakanaOverride {
+    NONE,
+    FULL_WIDTH,
+    HALF_WIDTH
+}
+
 interface ImeTarget {
     fun setComposingText(text: String)
     fun commitText(text: String)
@@ -71,6 +83,7 @@ interface ImeTarget {
     val editorConnection: EditorTextConnection? get() = null
     fun showNotice(message: String) {}
     fun requestVoiceInput(): Boolean = false
+    fun openAppSettings() {}
 }
 
 data class KeyboardUiState(
@@ -81,6 +94,7 @@ data class KeyboardUiState(
     val rawRomajiInput: String = "",
     val isTogglePending: Boolean = false,
     val conversionSegmentLength: Int? = null,
+    val katakanaOverride: ComposingKatakanaOverride = ComposingKatakanaOverride.NONE,
     val candidates: List<Candidate> = emptyList(),
     val selectedCandidateIndex: Int = 0,
     val isConverting: Boolean = false,
@@ -787,9 +801,68 @@ class KeyboardController(
             _state.update {
                 it.copy(
                     selectedCandidateIndex = nextIdx,
-                    isConverting = true
+                    isConverting = true,
+                    katakanaOverride = ComposingKatakanaOverride.NONE
                 )
             }
+        }
+    }
+
+    fun onConvertComposingToKatakana() {
+        clearUndo()
+        toggleEngine.reset()
+        val cur = _state.value
+        if (cur.mode == KeyboardInputMode.QWERTY_ENGLISH || cur.composingReading.isEmpty()) return
+
+        val nextOverride = resolveNextKatakanaOverride(
+            current = cur.katakanaOverride,
+            switchMode = currentSettings.kanaKatakanaSwitchMode
+        )
+        val active = cur.activeConversionReading
+        val remaining = cur.remainingConversionReading
+        val converted = when (nextOverride) {
+            ComposingKatakanaOverride.FULL_WIDTH -> active.hiraganaToKatakana()
+            ComposingKatakanaOverride.HALF_WIDTH -> active.hiraganaToHalfWidthKatakana()
+            ComposingKatakanaOverride.NONE -> active
+        }
+        val expectedType = when (nextOverride) {
+            ComposingKatakanaOverride.FULL_WIDTH -> CANDIDATE_TYPE_KATAKANA
+            ComposingKatakanaOverride.HALF_WIDTH -> CANDIDATE_TYPE_HALF_WIDTH_KATAKANA
+            ComposingKatakanaOverride.NONE -> CANDIDATE_TYPE_KANA_LITERAL
+        }
+
+        val existingIdx = cur.candidates.indexOfFirst {
+            it.commitText == converted && it.type == expectedType
+        }.takeIf { it >= 0 } ?: cur.candidates.indexOfFirst {
+            it.commitText == converted
+        }
+
+        val updatedCandidates: List<Candidate>
+        val selectedIdx: Int
+        if (existingIdx >= 0) {
+            updatedCandidates = cur.candidates
+            selectedIdx = existingIdx
+        } else {
+            val injected = Candidate(
+                string = converted,
+                type = expectedType,
+                length = active.length.coerceAtMost(255).toUByte(),
+                score = 200,
+                yomi = active,
+                fullLength = active.length
+            )
+            updatedCandidates = listOf(injected) + cur.candidates
+            selectedIdx = 0
+        }
+
+        currentTarget()?.setComposingText(converted + remaining + cur.pendingRomaji)
+        _state.update {
+            it.copy(
+                katakanaOverride = nextOverride,
+                candidates = updatedCandidates,
+                selectedCandidateIndex = selectedIdx,
+                isConverting = true
+            )
         }
     }
 
@@ -844,6 +917,7 @@ class KeyboardController(
         if (cur.fullComposingDisplay.isNotEmpty()) {
             commitActiveSegmentOrSelection(cur, appendSpace = false)
         } else {
+            previousWordForBigram = ""
             currentTarget()?.sendEnter()
         }
     }
@@ -866,7 +940,8 @@ class KeyboardController(
                 val refreshed = engine.convert(
                     input = activeReading,
                     settings = currentSettings,
-                    isEnglishMode = cur.mode == KeyboardInputMode.QWERTY_ENGLISH
+                    isEnglishMode = cur.mode == KeyboardInputMode.QWERTY_ENGLISH,
+                    previousWord = previousWordForBigram
                 )
                 _state.update { latest ->
                     if (latest.activeConversionReading == activeReading) {
@@ -898,7 +973,8 @@ class KeyboardController(
             val refreshed = engine.convert(
                 input = activeReading,
                 settings = currentSettings,
-                isEnglishMode = cur.mode == KeyboardInputMode.QWERTY_ENGLISH
+                isEnglishMode = cur.mode == KeyboardInputMode.QWERTY_ENGLISH,
+                previousWord = previousWordForBigram
             )
             _state.update { latest ->
                 if (latest.activeConversionReading == activeReading) {
@@ -958,6 +1034,7 @@ class KeyboardController(
                     composingReading = "",
                     pendingRomaji = "",
                     conversionSegmentLength = null,
+                    katakanaOverride = ComposingKatakanaOverride.NONE,
                     candidates = emptyList(),
                     selectedCandidateIndex = 0,
                     isConverting = false,
@@ -1024,6 +1101,7 @@ class KeyboardController(
                     rawRomajiInput = "",
                     isTogglePending = false,
                     conversionSegmentLength = null,
+                    katakanaOverride = ComposingKatakanaOverride.NONE,
                     candidates = emptyList(),
                     selectedCandidateIndex = 0,
                     isConverting = false,
@@ -1310,6 +1388,10 @@ class KeyboardController(
         target?.requestVoiceInput()
     }
 
+    fun openAppSettings() {
+        target?.openAppSettings()
+    }
+
     fun moveCursor(delta: Int) {
         clearCommitUndoOnly()
         clearNextWordSuggestions()
@@ -1360,6 +1442,7 @@ class KeyboardController(
                 pendingRomaji = pending,
                 isTogglePending = false,
                 conversionSegmentLength = nextSegLen,
+                katakanaOverride = ComposingKatakanaOverride.NONE,
                 selectedCandidateIndex = 0
             )
         }
@@ -1369,7 +1452,8 @@ class KeyboardController(
             val results = engine.convert(
                 input = activeReading,
                 settings = currentSettings,
-                isEnglishMode = false
+                isEnglishMode = false,
+                previousWord = previousWordForBigram
             )
             val latest = _state.value
             if (latest.composingReading != reading || latest.conversionSegmentLength != nextSegLen) {
@@ -1400,6 +1484,7 @@ class KeyboardController(
                 rawRomajiInput = "",
                 isTogglePending = false,
                 conversionSegmentLength = null,
+                katakanaOverride = ComposingKatakanaOverride.NONE,
                 candidates = emptyList(),
                 selectedCandidateIndex = 0,
                 isConverting = false,
@@ -1423,6 +1508,7 @@ class KeyboardController(
                     rawRomajiInput = "",
                     isTogglePending = false,
                     conversionSegmentLength = null,
+                    katakanaOverride = ComposingKatakanaOverride.NONE,
                     candidates = emptyList(),
                     selectedCandidateIndex = 0,
                     isConverting = false,
@@ -1451,6 +1537,7 @@ class KeyboardController(
                 rawRomajiInput = rawRomaji,
                 isTogglePending = togglePending,
                 conversionSegmentLength = null,
+                katakanaOverride = ComposingKatakanaOverride.NONE,
                 selectedCandidateIndex = 0,
                 isConverting = false,
                 isCandidateExpanded = false,
@@ -1464,12 +1551,14 @@ class KeyboardController(
         }
         val isEng = _state.value.mode == KeyboardInputMode.QWERTY_ENGLISH
         val romajiForEngine = if (_state.value.mode == KeyboardInputMode.QWERTY_ROMAJI) rawRomaji else ""
+        val prevWord = if (!isEng) previousWordForBigram else ""
         convertJob = scope.launch {
             val results = engine.convert(
                 input = reading,
                 settings = currentSettings,
                 isEnglishMode = isEng,
-                rawRomajiInput = romajiForEngine
+                rawRomajiInput = romajiForEngine,
+                previousWord = prevWord
             )
             val latest = _state.value
             if (latest.composingReading != reading || latest.pendingRomaji != pending || latest.conversionSegmentLength != null) {
@@ -1493,6 +1582,36 @@ class KeyboardController(
     }
 
     companion object {
+        fun resolveNextKatakanaOverride(
+            current: ComposingKatakanaOverride,
+            switchMode: KanaKatakanaSwitchMode
+        ): ComposingKatakanaOverride = when (switchMode) {
+            KanaKatakanaSwitchMode.CYCLE_FULL_HALF -> when (current) {
+                ComposingKatakanaOverride.NONE -> ComposingKatakanaOverride.FULL_WIDTH
+                ComposingKatakanaOverride.FULL_WIDTH -> ComposingKatakanaOverride.HALF_WIDTH
+                ComposingKatakanaOverride.HALF_WIDTH -> ComposingKatakanaOverride.NONE
+            }
+            KanaKatakanaSwitchMode.FULL_WIDTH -> when (current) {
+                ComposingKatakanaOverride.FULL_WIDTH -> ComposingKatakanaOverride.NONE
+                ComposingKatakanaOverride.NONE,
+                ComposingKatakanaOverride.HALF_WIDTH -> ComposingKatakanaOverride.FULL_WIDTH
+            }
+            KanaKatakanaSwitchMode.HALF_WIDTH -> when (current) {
+                ComposingKatakanaOverride.HALF_WIDTH -> ComposingKatakanaOverride.NONE
+                ComposingKatakanaOverride.NONE,
+                ComposingKatakanaOverride.FULL_WIDTH -> ComposingKatakanaOverride.HALF_WIDTH
+            }
+        }
+
+        fun katakanaSwitchActionLabel(
+            current: ComposingKatakanaOverride,
+            switchMode: KanaKatakanaSwitchMode
+        ): String = when (resolveNextKatakanaOverride(current, switchMode)) {
+            ComposingKatakanaOverride.FULL_WIDTH -> "カナ"
+            ComposingKatakanaOverride.HALF_WIDTH -> "ｶﾅ"
+            ComposingKatakanaOverride.NONE -> "ひら"
+        }
+
         val DEFAULT_EMOJIS = listOf(
             "😀", "😊", "😂", "🥹", "😍", "🤔", "🙏", "👍", "👏", "🎉",
             "✨", "💜", "🔥", "⭐", "🌸", "🍀", "☕", "🍣", "🚀", "💡",

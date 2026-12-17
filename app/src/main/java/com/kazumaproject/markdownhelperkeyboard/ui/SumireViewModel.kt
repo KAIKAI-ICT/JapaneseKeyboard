@@ -25,6 +25,7 @@ import com.kazumaproject.markdownhelperkeyboard.data.db.CustomKeyboardEntity
 import com.kazumaproject.markdownhelperkeyboard.data.db.LearnedWordEntity
 import com.kazumaproject.markdownhelperkeyboard.data.db.UserDictionaryEntity
 import com.kazumaproject.markdownhelperkeyboard.data.db.UserTemplateEntity
+import com.kazumaproject.markdownhelperkeyboard.data.prefs.KanaKatakanaSwitchMode
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.KeyboardInputMode
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.SumireSettings
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.SumireThemePreset
@@ -108,6 +109,12 @@ class SumireViewModel(
         persistNumberPadFullWidth = preferences::updateNumberPadFullWidthDigits,
         persistOneHandedMode = preferences::updateOneHandedMode
     )
+
+    private var openAppSettingsHandler: (() -> Unit)? = null
+
+    fun setOpenAppSettingsHandler(handler: (() -> Unit)?) {
+        openAppSettingsHandler = handler
+    }
 
     private var composingStartIndex: Int = -1
     private var composingLength: Int = 0
@@ -291,6 +298,10 @@ class SumireViewModel(
         override fun requestVoiceInput(): Boolean {
             showMessage("音声入力への切替は実際のキーボード（IME）入力時に動作します")
             return false
+        }
+
+        override fun openAppSettings() {
+            openAppSettingsHandler?.invoke()
         }
     }
 
@@ -616,6 +627,7 @@ class SumireViewModel(
     fun setModeEnabled(mode: KeyboardInputMode, enabled: Boolean) = viewModelScope.launch { preferences.updateModeEnabled(mode, enabled) }
     fun setTenKeyInputStyle(style: TenKeyInputStyle) = viewModelScope.launch { preferences.updateTenKeyInputStyle(style) }
     fun setTenKeyLeftKeyAction(action: TenKeyLeftKeyAction) = viewModelScope.launch { preferences.updateTenKeyLeftKeyAction(action) }
+    fun setKanaKatakanaSwitchMode(mode: KanaKatakanaSwitchMode) = viewModelScope.launch { preferences.updateKanaKatakanaSwitchMode(mode) }
     fun setQwertyAbcOffRomajiBehavior(behavior: QwertyAbcOffRomajiBehavior) =
         viewModelScope.launch { preferences.updateQwertyAbcOffRomajiBehavior(behavior) }
     fun setQwertyFlickUpMode(mode: com.kazumaproject.markdownhelperkeyboard.custom_extensions.qwerty.QwertyFlickUpMode) =

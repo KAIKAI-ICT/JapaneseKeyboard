@@ -147,6 +147,9 @@ import com.kazumaproject.markdownhelperkeyboard.custom_extensions.delete.KeyRepe
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.editing.SpaceSwipeCursorTracker
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.flick.DeleteKeyFlickStage
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.flick.DeleteKeyTwoStageDetector
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.flick.FlickDirection
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.flick.FlickGestureResolver
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.flick.QwertyUpFlickResolver
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -186,8 +189,6 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
-
-enum class FlickDirection { CENTER, LEFT, UP, RIGHT, DOWN }
 
 data class FlickKeyModel(
     val label: String,
@@ -388,6 +389,10 @@ fun SumireKeyboardPanel(
                     onCycleMode = {
                         haptic()
                         controller.cycleMode()
+                    },
+                    onOpenAppSettings = {
+                        hapticStageEntry()
+                        controller.openAppSettings()
                     },
                     onCycleOneHanded = {
                         haptic()
@@ -899,6 +904,7 @@ private fun CandidateStripBar(
     onClearComposing: () -> Unit,
     onToggleDrawer: (DrawerTab) -> Unit,
     onCycleMode: () -> Unit,
+    onOpenAppSettings: () -> Unit,
     onCycleOneHanded: () -> Unit,
     onQuickMarkdown: (String) -> Unit,
     onUndoDelete: () -> Unit,
@@ -1233,11 +1239,16 @@ private fun CandidateStripBar(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 if (settings.showToolbarModeChip) {
+                    @OptIn(ExperimentalFoundationApi::class)
                     Surface(
                         color = palette.accentBg.copy(alpha = 0.14f),
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier
-                            .clickable { onCycleMode() }
+                            .minimumInteractiveComponentSize()
+                            .combinedClickable(
+                                onClick = { onCycleMode() },
+                                onLongClick = { onOpenAppSettings() }
+                            )
                             .testTag("toolbar_mode_chip")
                     ) {
                         Row(
@@ -1922,7 +1933,20 @@ private fun KeyboardTouchSurface(
                                     change.consume()
                                 } else {
                                     val session = activePointers[change.id] ?: continue
+                                    val handler = registry.handlers[session.keyId]
                                     if (change.changedToUpIgnoreConsumed()) {
+                                        for (hist in change.historical) {
+                                            if (hist.position != session.lastPos) {
+                                                session.lastPos = hist.position
+                                                val histDelta = TouchOffsetResolver.computeFlickDelta(
+                                                    rawDownX = session.rawDown.x,
+                                                    rawDownY = session.rawDown.y,
+                                                    rawCurrentX = hist.position.x,
+                                                    rawCurrentY = hist.position.y
+                                                )
+                                                handler?.onMove?.invoke(histDelta.x, histDelta.y)
+                                            }
+                                        }
                                         val delta = TouchOffsetResolver.computeFlickDelta(
                                             rawDownX = session.rawDown.x,
                                             rawDownY = session.rawDown.y,
@@ -1930,21 +1954,35 @@ private fun KeyboardTouchSurface(
                                             rawCurrentY = change.position.y
                                         )
                                         activePointers.remove(change.id)
-                                        registry.handlers[session.keyId]?.onUp?.invoke(delta.x, delta.y)
+                                        handler?.onUp?.invoke(delta.x, delta.y)
                                         change.consume()
                                     } else if (!change.pressed) {
                                         activePointers.remove(change.id)
-                                        registry.handlers[session.keyId]?.onCancel?.invoke()
+                                        handler?.onCancel?.invoke()
                                         change.consume()
-                                    } else if (change.position != session.lastPos) {
-                                        session.lastPos = change.position
-                                        val delta = TouchOffsetResolver.computeFlickDelta(
-                                            rawDownX = session.rawDown.x,
-                                            rawDownY = session.rawDown.y,
-                                            rawCurrentX = change.position.x,
-                                            rawCurrentY = change.position.y
-                                        )
-                                        registry.handlers[session.keyId]?.onMove?.invoke(delta.x, delta.y)
+                                    } else {
+                                        for (hist in change.historical) {
+                                            if (hist.position != session.lastPos) {
+                                                session.lastPos = hist.position
+                                                val histDelta = TouchOffsetResolver.computeFlickDelta(
+                                                    rawDownX = session.rawDown.x,
+                                                    rawDownY = session.rawDown.y,
+                                                    rawCurrentX = hist.position.x,
+                                                    rawCurrentY = hist.position.y
+                                                )
+                                                handler?.onMove?.invoke(histDelta.x, histDelta.y)
+                                            }
+                                        }
+                                        if (change.position != session.lastPos) {
+                                            session.lastPos = change.position
+                                            val delta = TouchOffsetResolver.computeFlickDelta(
+                                                rawDownX = session.rawDown.x,
+                                                rawDownY = session.rawDown.y,
+                                                rawCurrentX = change.position.x,
+                                                rawCurrentY = change.position.y
+                                            )
+                                            handler?.onMove?.invoke(delta.x, delta.y)
+                                        }
                                         change.consume()
                                     }
                                 }
@@ -2036,18 +2074,41 @@ private fun TenKeyFlickGrid(
                                 contentDesc = "Open number pad"
                             ) { onHaptic(); controller.toggleNumberPad() }
                         } else {
+                            val isKatakanaConvert = state.mode != KeyboardInputMode.QWERTY_ENGLISH &&
+                                state.composingReading.isNotEmpty()
                             val nextModeLabel = InputModeManager.modeSwitchLabel(state.mode, state.enabledModes)
+                            val keyLabel = if (isKatakanaConvert) {
+                                KeyboardController.katakanaSwitchActionLabel(
+                                    current = state.katakanaOverride,
+                                    switchMode = settings.kanaKatakanaSwitchMode
+                                )
+                            } else {
+                                nextModeLabel
+                            }
                             ActionKey(
                                 keyId = "tenkey_left_0",
                                 registry = registry,
-                                label = nextModeLabel,
+                                label = keyLabel,
                                 palette = palette,
                                 height = rowH,
                                 modifier = Modifier
                                     .weight(0.85f)
                                     .testTag("tenkey_mode_button"),
-                                contentDesc = "Cycle keyboard mode to $nextModeLabel"
-                            ) { onHaptic(); controller.cycleMode() }
+                                isAccent = isKatakanaConvert && state.katakanaOverride != ComposingKatakanaOverride.NONE,
+                                contentDesc = if (isKatakanaConvert) {
+                                    "カタカナ変換 ($keyLabel) ・ 長押しでアプリ設定"
+                                } else {
+                                    "キーボード切替 ($nextModeLabel) ・ 長押しでアプリ設定"
+                                },
+                                onLongPress = { onStageEntryHaptic(); controller.openAppSettings() }
+                            ) {
+                                onHaptic()
+                                if (isKatakanaConvert) {
+                                    controller.onConvertComposingToKatakana()
+                                } else {
+                                    controller.cycleMode()
+                                }
+                            }
                         }
                         1 -> ActionKey(
                             keyId = "tenkey_left_1",
@@ -2185,25 +2246,43 @@ private fun TenKeyFlickGrid(
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 val englishEnabled = KeyboardInputMode.QWERTY_ENGLISH in state.enabledModes
+                val isKatakanaConvert = state.mode != KeyboardInputMode.QWERTY_ENGLISH &&
+                    state.composingReading.isNotEmpty()
                 val abcOrNextLabel = if (englishEnabled) {
                     "ABC"
                 } else {
                     InputModeManager.modeSwitchLabel(state.mode, state.enabledModes)
                 }
+                val r3SwitchLabel = if (isKatakanaConvert) {
+                    KeyboardController.katakanaSwitchActionLabel(
+                        current = state.katakanaOverride,
+                        switchMode = settings.kanaKatakanaSwitchMode
+                    )
+                } else {
+                    abcOrNextLabel
+                }
                 ActionKey(
                     keyId = "tenkey_r3_abc",
                     registry = registry,
-                    label = abcOrNextLabel,
+                    label = r3SwitchLabel,
                     palette = palette,
                     height = rowH,
-                    modifier = Modifier.weight(0.85f),
-                    contentDesc = if (englishEnabled) "Switch to English QWERTY" else "Switch to $abcOrNextLabel"
+                    modifier = Modifier
+                        .weight(0.85f)
+                        .testTag("tenkey_r3_abc"),
+                    isAccent = isKatakanaConvert && state.katakanaOverride != ComposingKatakanaOverride.NONE,
+                    contentDesc = when {
+                        isKatakanaConvert -> "カタカナ変換 ($r3SwitchLabel) ・ 長押しでアプリ設定"
+                        englishEnabled -> "英語QWERTYに切替 ・ 長押しでアプリ設定"
+                        else -> "$abcOrNextLabel に切替 ・ 長押しでアプリ設定"
+                    },
+                    onLongPress = { onStageEntryHaptic(); controller.openAppSettings() }
                 ) {
                     onHaptic()
-                    if (englishEnabled) {
-                        controller.setMode(KeyboardInputMode.QWERTY_ENGLISH)
-                    } else {
-                        controller.cycleMode()
+                    when {
+                        isKatakanaConvert -> controller.onConvertComposingToKatakana()
+                        englishEnabled -> controller.setMode(KeyboardInputMode.QWERTY_ENGLISH)
+                        else -> controller.cycleMode()
                     }
                 }
 
@@ -2372,7 +2451,8 @@ private fun NumberPadGrid(
                             modifier = Modifier
                                 .weight(0.85f)
                                 .testTag("numpad_return_button"),
-                            contentDesc = "Return to ${state.mode.label}"
+                            contentDesc = "${state.mode.label} に戻る ・ 長押しでアプリ設定",
+                            onLongPress = { onStageEntryHaptic(); controller.openAppSettings() }
                         ) { onHaptic(); controller.setNumberPadActive(false) }
                         1 -> ActionKey(
                             keyId = "numpad_left_1",
@@ -2827,8 +2907,13 @@ private fun FlickKeyButton(
     onCommitChar: (String) -> Unit
 ) {
     val density = LocalDensity.current
-    val thresholdPx = with(density) { settings.flickSensitivityDp.dp.toPx() }
-    var activeDir by remember { mutableStateOf<FlickDirection?>(null) }
+    val enterRadiusPx = remember(settings.flickSensitivityDp, density.density) {
+        FlickGestureResolver.effectiveEnterRadiusPx(settings.flickSensitivityDp, density.density)
+    }
+    val resolver = remember(enterRadiusPx) {
+        FlickGestureResolver(enterRadiusPx = enterRadiusPx)
+    }
+    var activeDir by remember(keyId) { mutableStateOf<FlickDirection?>(null) }
     val hasDirections = model.left.isNotEmpty() || model.up.isNotEmpty() ||
         model.right.isNotEmpty() || model.down.isNotEmpty()
 
@@ -2848,12 +2933,12 @@ private fun FlickKeyButton(
                     registry = registry,
                     keyId = keyId,
                     onDown = {
-                        activeDir = FlickDirection.CENTER
+                        activeDir = resolver.onDown()
                         onActiveChanged(true)
                     },
-                    onMove = { dx, dy -> activeDir = resolveFlickDir(dx, dy, thresholdPx) },
+                    onMove = { dx, dy -> activeDir = resolver.onMove(dx, dy) },
                     onUp = { dx, dy ->
-                        val dir = resolveFlickDir(dx, dy, thresholdPx)
+                        val dir = resolver.onUp(dx, dy)
                         activeDir = null
                         onActiveChanged(false)
                         val ch = model.charFor(dir)
@@ -2865,6 +2950,7 @@ private fun FlickKeyButton(
                         }
                     },
                     onCancel = {
+                        resolver.reset()
                         activeDir = null
                         onActiveChanged(false)
                     }
@@ -3057,15 +3143,6 @@ private fun FlickCrossGuidePopup(
                 }
             }
         }
-    }
-}
-
-private fun resolveFlickDir(dx: Float, dy: Float, thresholdPx: Float): FlickDirection {
-    if (abs(dx) < thresholdPx && abs(dy) < thresholdPx) return FlickDirection.CENTER
-    return if (abs(dx) > abs(dy)) {
-        if (dx < 0) FlickDirection.LEFT else FlickDirection.RIGHT
-    } else {
-        if (dy < 0) FlickDirection.UP else FlickDirection.DOWN
     }
 }
 
@@ -3421,39 +3498,85 @@ private fun QwertyKeyboardGrid(
                 ).forEach { keyKind ->
                     when (keyKind) {
                         QwertyBottomKeyKind.LAYOUT_SWITCH -> {
+                            val isKatakanaConvert = state.mode == KeyboardInputMode.QWERTY_ROMAJI &&
+                                state.composingReading.isNotEmpty()
                             val nextModeLabel = InputModeManager.modeSwitchLabel(state.mode, state.enabledModes)
+                            val keyLabel = if (isKatakanaConvert) {
+                                KeyboardController.katakanaSwitchActionLabel(
+                                    current = state.katakanaOverride,
+                                    switchMode = settings.kanaKatakanaSwitchMode
+                                )
+                            } else {
+                                nextModeLabel
+                            }
                             ActionKey(
                                 keyId = "qwerty_mode",
                                 registry = registry,
-                                label = nextModeLabel,
+                                label = keyLabel,
                                 palette = palette,
                                 height = rowH,
                                 modifier = Modifier
                                     .weight(1.0f)
                                     .testTag("qwerty_mode_button"),
-                                fontSize = if (nextModeLabel.length >= 4) 10.sp else 11.5.sp,
-                                contentDesc = "Switch mode to $nextModeLabel"
-                            ) { onHaptic(); controller.cycleMode() }
+                                isAccent = isKatakanaConvert && state.katakanaOverride != ComposingKatakanaOverride.NONE,
+                                fontSize = if (keyLabel.length >= 4) 10.sp else 11.5.sp,
+                                contentDesc = if (isKatakanaConvert) {
+                                    "カタカナ変換 ($keyLabel) ・ 長押しでアプリ設定"
+                                } else {
+                                    "モード切替 ($nextModeLabel) ・ 長押しでアプリ設定"
+                                },
+                                onLongPress = { onStageEntryHaptic(); controller.openAppSettings() }
+                            ) {
+                                onHaptic()
+                                if (isKatakanaConvert) {
+                                    controller.onConvertComposingToKatakana()
+                                } else {
+                                    controller.cycleMode()
+                                }
+                            }
                         }
 
                         QwertyBottomKeyKind.ROMAJI_ABC_TOGGLE -> {
+                            val isKatakanaConvert = state.mode == KeyboardInputMode.QWERTY_ROMAJI &&
+                                state.composingReading.isNotEmpty()
                             val toggleLabel = QwertyLayoutSpec.romajiEnglishToggleLabel(
                                 currentMode = state.mode,
                                 enabledModes = state.enabledModes,
                                 abcOffRomajiBehavior = settings.qwertyAbcOffRomajiBehavior
                             )
+                            val keyLabel = if (isKatakanaConvert) {
+                                KeyboardController.katakanaSwitchActionLabel(
+                                    current = state.katakanaOverride,
+                                    switchMode = settings.kanaKatakanaSwitchMode
+                                )
+                            } else {
+                                toggleLabel
+                            }
                             ActionKey(
                                 keyId = "qwerty_romaji_abc",
                                 registry = registry,
-                                label = toggleLabel,
+                                label = keyLabel,
                                 palette = palette,
                                 height = rowH,
                                 modifier = Modifier
                                     .weight(1.0f)
                                     .testTag("qwerty_romaji_abc_button"),
-                                fontSize = if (toggleLabel.length >= 4) 10.sp else 11.5.sp,
-                                contentDesc = "Switch from ${state.mode.shortLabel} to $toggleLabel"
-                            ) { onHaptic(); controller.toggleQwertyRomajiEnglish() }
+                                isAccent = isKatakanaConvert && state.katakanaOverride != ComposingKatakanaOverride.NONE,
+                                fontSize = if (keyLabel.length >= 4) 10.sp else 11.5.sp,
+                                contentDesc = if (isKatakanaConvert) {
+                                    "カタカナ変換 ($keyLabel) ・ 長押しでアプリ設定"
+                                } else {
+                                    "${state.mode.shortLabel} から $toggleLabel に切替 ・ 長押しでアプリ設定"
+                                },
+                                onLongPress = { onStageEntryHaptic(); controller.openAppSettings() }
+                            ) {
+                                onHaptic()
+                                if (isKatakanaConvert) {
+                                    controller.onConvertComposingToKatakana()
+                                } else {
+                                    controller.toggleQwertyRomajiEnglish()
+                                }
+                            }
                         }
 
                         QwertyBottomKeyKind.SPACE -> {
@@ -3589,7 +3712,13 @@ private fun QwertyCharKey(
     var isFlickUpActive by remember(keyId) { mutableStateOf(false) }
     val isPressed = pressCount > 0
     val density = LocalDensity.current
-    val flickThresholdPx = with(density) { flickSensitivityDp.dp.toPx() }
+    val flickThresholdPx = remember(flickSensitivityDp, density.density) {
+        FlickGestureResolver.effectiveEnterRadiusPx(flickSensitivityDp, density.density)
+    }
+    val upFlickResolver = remember(flickThresholdPx) {
+        QwertyUpFlickResolver(enterRadiusPx = flickThresholdPx)
+    }
+    val canFlickUp = !flickUpText.isNullOrEmpty() && onFlickUp != null
     val popupOffsetY = -with(density) { (height + 8.dp).roundToPx() }
     val previewLabel = if (isFlickUpActive && !flickUpText.isNullOrEmpty()) flickUpText else label
 
@@ -3613,19 +3742,14 @@ private fun QwertyCharKey(
                     keyId = keyId,
                     onDown = {
                         pressCount++
+                        upFlickResolver.onDown()
                         isFlickUpActive = false
                     },
                     onMove = { dx, dy ->
-                        isFlickUpActive = !flickUpText.isNullOrEmpty() &&
-                            onFlickUp != null &&
-                            dy < -flickThresholdPx &&
-                            abs(dy) >= abs(dx)
+                        isFlickUpActive = canFlickUp && upFlickResolver.onMove(dx, dy)
                     },
                     onUp = { dx, dy ->
-                        val triggeredFlickUp = !flickUpText.isNullOrEmpty() &&
-                            onFlickUp != null &&
-                            dy < -flickThresholdPx &&
-                            abs(dy) >= abs(dx)
+                        val triggeredFlickUp = canFlickUp && upFlickResolver.onUp(dx, dy)
                         isFlickUpActive = false
                         pressCount = (pressCount - 1).coerceAtLeast(0)
                         val flickUpHandler = if (triggeredFlickUp) onFlickUp else null
@@ -3636,6 +3760,7 @@ private fun QwertyCharKey(
                         }
                     },
                     onCancel = {
+                        upFlickResolver.reset()
                         isFlickUpActive = false
                         pressCount = (pressCount - 1).coerceAtLeast(0)
                     }
@@ -3749,19 +3874,39 @@ private fun GojuonKeyboardGrid(
                 }
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                val isKatakanaConvert = state.composingReading.isNotEmpty()
                 val nextModeLabel = InputModeManager.modeSwitchLabel(state.mode, state.enabledModes)
+                val keyLabel = if (isKatakanaConvert) {
+                    KeyboardController.katakanaSwitchActionLabel(
+                        current = state.katakanaOverride,
+                        switchMode = settings.kanaKatakanaSwitchMode
+                    )
+                } else {
+                    nextModeLabel
+                }
                 ActionKey(
                     keyId = "gojuon_mode",
                     registry = registry,
-                    label = nextModeLabel,
+                    label = keyLabel,
                     palette = palette,
                     height = rowH,
                     modifier = Modifier
                         .weight(1.3f)
                         .testTag("gojuon_mode_button"),
-                    contentDesc = "Switch mode to $nextModeLabel"
+                    isAccent = isKatakanaConvert && state.katakanaOverride != ComposingKatakanaOverride.NONE,
+                    contentDesc = if (isKatakanaConvert) {
+                        "カタカナ変換 ($keyLabel) ・ 長押しでアプリ設定"
+                    } else {
+                        "モード切替 ($nextModeLabel) ・ 長押しでアプリ設定"
+                    },
+                    onLongPress = { onStageEntryHaptic(); controller.openAppSettings() }
                 ) {
-                    onHaptic(); controller.cycleMode()
+                    onHaptic()
+                    if (isKatakanaConvert) {
+                        controller.onConvertComposingToKatakana()
+                    } else {
+                        controller.cycleMode()
+                    }
                 }
                 ActionKey(
                     keyId = "gojuon_space",
@@ -3870,20 +4015,40 @@ private fun CustomFreeFlickGrid(
                 }
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                val isKatakanaConvert = state.composingReading.isNotEmpty()
                 val nextModeLabel = InputModeManager.modeSwitchLabel(state.mode, state.enabledModes)
+                val keyLabel = if (isKatakanaConvert) {
+                    KeyboardController.katakanaSwitchActionLabel(
+                        current = state.katakanaOverride,
+                        switchMode = settings.kanaKatakanaSwitchMode
+                    )
+                } else {
+                    nextModeLabel
+                }
                 ActionKey(
                     keyId = "custom_mode",
                     registry = registry,
-                    label = nextModeLabel,
+                    label = keyLabel,
                     palette = palette,
                     height = rowH,
                     modifier = Modifier
                         .weight(0.95f)
                         .testTag("custom_mode_button"),
+                    isAccent = isKatakanaConvert && state.katakanaOverride != ComposingKatakanaOverride.NONE,
                     fontSize = 11.5.sp,
-                    contentDesc = "Switch mode to $nextModeLabel"
+                    contentDesc = if (isKatakanaConvert) {
+                        "カタカナ変換 ($keyLabel) ・ 長押しでアプリ設定"
+                    } else {
+                        "モード切替 ($nextModeLabel) ・ 長押しでアプリ設定"
+                    },
+                    onLongPress = { onStageEntryHaptic(); controller.openAppSettings() }
                 ) {
-                    onHaptic(); controller.cycleMode()
+                    onHaptic()
+                    if (isKatakanaConvert) {
+                        controller.onConvertComposingToKatakana()
+                    } else {
+                        controller.cycleMode()
+                    }
                 }
                 ActionKey(
                     keyId = "custom_cursor_left",
@@ -4269,6 +4434,32 @@ private class ActionRepeatTracker {
     }
 }
 
+private class ActionLongPressTracker {
+    var didFire: Boolean = false
+        private set
+    private var job: Job? = null
+
+    fun start(
+        scope: kotlinx.coroutines.CoroutineScope,
+        delayMs: Long,
+        onTriggered: () -> Unit
+    ) {
+        cancel()
+        didFire = false
+        job = scope.launch {
+            delay(delayMs)
+            didFire = true
+            onTriggered()
+        }
+    }
+
+    fun cancel() {
+        didFire = false
+        job?.cancel()
+        job = null
+    }
+}
+
 @Composable
 private fun ActionKey(
     keyId: String,
@@ -4290,24 +4481,30 @@ private fun ActionKey(
     spaceSwipeComposingEmpty: Boolean = true,
     spaceSwipeStepDp: Float = 14f,
     onSwipeCursorStep: ((Int) -> Unit)? = null,
+    onLongPress: (() -> Unit)? = null,
+    longPressDelayMs: Long = 450L,
     onClick: () -> Unit
 ) {
     var pressCount by remember(keyId) { mutableIntStateOf(0) }
     var isSwipingCursor by remember(keyId) { mutableStateOf(false) }
     val density = LocalDensity.current
     val swipeStepPx = with(density) { spaceSwipeStepDp.dp.toPx() }
+    val longPressCancelPx = with(density) { 24.dp.toPx() }
     val swipeTracker = remember(keyId, swipeStepPx) { SpaceSwipeCursorTracker(stepThresholdPx = swipeStepPx) }
     val repeatScope = rememberCoroutineScope()
     val repeatTracker = remember(keyId) { ActionRepeatTracker() }
+    val longPressTracker = remember(keyId) { ActionLongPressTracker() }
     val latestOnClick by rememberUpdatedState(onClick)
     val latestRepeatOnHold by rememberUpdatedState(repeatOnHold)
     val latestSpaceSwipeEnabled by rememberUpdatedState(spaceSwipeCursor)
     val latestComposingEmpty by rememberUpdatedState(spaceSwipeComposingEmpty)
     val latestOnSwipeCursorStep by rememberUpdatedState(onSwipeCursorStep)
+    val latestOnLongPress by rememberUpdatedState(onLongPress)
 
-    DisposableEffect(repeatTracker) {
+    DisposableEffect(repeatTracker, longPressTracker) {
         onDispose {
             repeatTracker.cancel()
+            longPressTracker.cancel()
         }
     }
 
@@ -4348,9 +4545,21 @@ private fun ActionKey(
                             intervalMs = repeatIntervalMs,
                             onTick = { latestOnClick() }
                         )
+                    } else {
+                        val lpHandler = latestOnLongPress
+                        if (lpHandler != null) {
+                            longPressTracker.start(
+                                scope = repeatScope,
+                                delayMs = longPressDelayMs,
+                                onTriggered = lpHandler
+                            )
+                        }
                     }
                 },
                 onMove = { dx, dy ->
+                    if (kotlin.math.hypot(dx.toDouble(), dy.toDouble()) > longPressCancelPx) {
+                        longPressTracker.cancel()
+                    }
                     val swipeHandler = latestOnSwipeCursorStep
                     if (swipeHandler != null) {
                         val delta = swipeTracker.onMove(
@@ -4360,6 +4569,9 @@ private fun ActionKey(
                             composingEmpty = latestComposingEmpty
                         )
                         isSwipingCursor = swipeTracker.isActive
+                        if (swipeTracker.isActive) {
+                            longPressTracker.cancel()
+                        }
                         if (delta != 0) {
                             swipeHandler(delta)
                         }
@@ -4370,8 +4582,13 @@ private fun ActionKey(
                     isSwipingCursor = false
                     val didRepeat = repeatTracker.didRepeat
                     repeatTracker.cancel()
+                    val didLongPress = longPressTracker.didFire
+                    longPressTracker.cancel()
                     pressCount = (pressCount - 1).coerceAtLeast(0)
-                    if (!didSwipe && (!latestRepeatOnHold || KeyRepeatSpec.shouldTriggerActionOnRelease(didRepeat))) {
+                    if (!didSwipe &&
+                        !didLongPress &&
+                        (!latestRepeatOnHold || KeyRepeatSpec.shouldTriggerActionOnRelease(didRepeat))
+                    ) {
                         latestOnClick()
                     }
                 },
@@ -4379,6 +4596,7 @@ private fun ActionKey(
                     swipeTracker.onCancel()
                     isSwipingCursor = false
                     repeatTracker.cancel()
+                    longPressTracker.cancel()
                     pressCount = (pressCount - 1).coerceAtLeast(0)
                 }
             )

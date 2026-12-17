@@ -55,6 +55,12 @@ enum class TenKeyLeftKeyAction(val label: String) {
     CYCLE_MODE("モード循環 (かな)")
 }
 
+enum class KanaKatakanaSwitchMode(val label: String, val initialBadge: String) {
+    CYCLE_FULL_HALF("全角 → 半角 → ひら", "カナ"),
+    FULL_WIDTH("全角カタカナ", "カナ"),
+    HALF_WIDTH("半角カタカナ", "ｶﾅ")
+}
+
 data class SumireSettings(
     val themePreset: SumireThemePreset = SumireThemePreset.SUMIRE_VIOLET,
     val customThemeProfile: CustomThemeProfile = CustomThemeProfile.DEFAULT,
@@ -62,6 +68,7 @@ data class SumireSettings(
     val enabledModes: Set<KeyboardInputMode> = InputModeManager.DEFAULT_ENABLED_MODES,
     val tenKeyInputStyle: TenKeyInputStyle = TenKeyInputStyle.STANDARD_FIVE_WAY,
     val tenKeyLeftKeyAction: TenKeyLeftKeyAction = TenKeyLeftKeyAction.NUMBER_PAD,
+    val kanaKatakanaSwitchMode: KanaKatakanaSwitchMode = KanaKatakanaSwitchMode.CYCLE_FULL_HALF,
     val showToolbarModeChip: Boolean = true,
     val numberPadFullWidthDigits: Boolean = false,
     val kanaFullWidthSpace: Boolean = true,
@@ -116,6 +123,7 @@ class SumirePreferences(private val context: Context) {
         val ENABLED_MODES = stringSetPreferencesKey("enabled_modes_preference")
         val TENKEY_INPUT_STYLE = stringPreferencesKey("tenkey_input_style_preference")
         val TENKEY_LEFT_KEY_ACTION = stringPreferencesKey("tenkey_left_key_action_preference")
+        val KANA_KATAKANA_SWITCH_MODE = stringPreferencesKey("kana_katakana_switch_mode_preference")
         val SHOW_TOOLBAR_MODE_CHIP = booleanPreferencesKey("show_toolbar_mode_chip_preference")
         val NUMBER_PAD_FULL_WIDTH_DIGITS = booleanPreferencesKey("number_pad_full_width_digits_preference")
         val KANA_FULL_WIDTH_SPACE = booleanPreferencesKey("kana_full_width_space_preference")
@@ -184,6 +192,9 @@ class SumirePreferences(private val context: Context) {
             tenKeyLeftKeyAction = prefs[Keys.TENKEY_LEFT_KEY_ACTION]?.let { name ->
                 TenKeyLeftKeyAction.entries.firstOrNull { it.name == name }
             } ?: TenKeyLeftKeyAction.NUMBER_PAD,
+            kanaKatakanaSwitchMode = prefs[Keys.KANA_KATAKANA_SWITCH_MODE]?.let { name ->
+                KanaKatakanaSwitchMode.entries.firstOrNull { it.name == name }
+            } ?: KanaKatakanaSwitchMode.CYCLE_FULL_HALF,
             showToolbarModeChip = prefs[Keys.SHOW_TOOLBAR_MODE_CHIP] ?: true,
             numberPadFullWidthDigits = prefs[Keys.NUMBER_PAD_FULL_WIDTH_DIGITS] ?: false,
             kanaFullWidthSpace = prefs[Keys.KANA_FULL_WIDTH_SPACE] ?: true,
@@ -292,6 +303,10 @@ class SumirePreferences(private val context: Context) {
 
     suspend fun updateTenKeyLeftKeyAction(action: TenKeyLeftKeyAction) {
         context.sumireDataStore.edit { it[Keys.TENKEY_LEFT_KEY_ACTION] = action.name }
+    }
+
+    suspend fun updateKanaKatakanaSwitchMode(mode: KanaKatakanaSwitchMode) {
+        context.sumireDataStore.edit { it[Keys.KANA_KATAKANA_SWITCH_MODE] = mode.name }
     }
 
     suspend fun updateNumberPadFullWidthDigits(fullWidth: Boolean) {
@@ -431,6 +446,7 @@ class SumirePreferences(private val context: Context) {
             prefs[Keys.ENABLED_MODES] = InputModeManager.encodeEnabledModes(enabled)
             prefs[Keys.TENKEY_INPUT_STYLE] = settings.tenKeyInputStyle.name
             prefs[Keys.TENKEY_LEFT_KEY_ACTION] = settings.tenKeyLeftKeyAction.name
+            prefs[Keys.KANA_KATAKANA_SWITCH_MODE] = settings.kanaKatakanaSwitchMode.name
             prefs[Keys.SHOW_TOOLBAR_MODE_CHIP] = settings.showToolbarModeChip
             prefs[Keys.NUMBER_PAD_FULL_WIDTH_DIGITS] = settings.numberPadFullWidthDigits
             prefs[Keys.KANA_FULL_WIDTH_SPACE] = settings.kanaFullWidthSpace

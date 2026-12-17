@@ -96,6 +96,9 @@ class SumireRepository(
     suspend fun findUserWordsByPrefix(prefix: String): List<UserDictionaryEntity> =
         if (prefix.isBlank()) emptyList() else db.userDictionaryDao().findByPrefix(prefix)
 
+    suspend fun findUserWordsContainedIn(input: String): List<UserDictionaryEntity> =
+        if (input.isBlank()) emptyList() else db.userDictionaryDao().findContainedIn(input)
+
     suspend fun exportUserDictionaryJson(): String = withContext(Dispatchers.IO) {
         val items = db.userDictionaryDao().getAll().map {
             UserDictionaryBackupItem(it.reading, it.word, it.pos)
@@ -196,6 +199,9 @@ class SumireRepository(
 
     suspend fun findLearnedWords(reading: String): List<LearnedWordEntity> =
         if (reading.isBlank()) emptyList() else db.learnedWordDao().findByPrefix(reading)
+
+    suspend fun findLearnedWordsContainedIn(input: String): List<LearnedWordEntity> =
+        if (input.isBlank()) emptyList() else db.learnedWordDao().findContainedIn(input)
 
     suspend fun deleteLearnedWord(id: Long) = db.learnedWordDao().deleteById(id)
 
