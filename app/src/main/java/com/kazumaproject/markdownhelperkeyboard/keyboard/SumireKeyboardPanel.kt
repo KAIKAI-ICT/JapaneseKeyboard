@@ -108,6 +108,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
@@ -892,6 +893,186 @@ private fun BoxScope.CandidateLongPressActionOverlay(
     }
 }
 
+private enum class CandidateEdgeJumpTarget {
+    HEAD,
+    TAIL
+}
+
+private class CandidateEdgeJumpGestureState {
+    var rightPullPx: Float = 0f
+    var leftPullPx: Float = 0f
+    var triggeredTarget: CandidateEdgeJumpTarget? = null
+
+    fun reset() {
+        rightPullPx = 0f
+        leftPullPx = 0f
+        triggeredTarget = null
+    }
+}
+
+@Composable
+private fun rememberCandidateEdgeJumpModifier(
+    stateKey: Any,
+    thresholdPx: Float,
+    minFlingVelocityPx: Float,
+    candidateCount: Int,
+    onEdgeJumpHaptic: () -> Unit,
+    isAtStart: () -> Boolean,
+    isAtEnd: () -> Boolean,
+    canScrollForward: () -> Boolean,
+    canScrollBackward: () -> Boolean,
+    scrollToHead: suspend () -> Unit,
+    scrollToTail: suspend (lastIdx: Int) -> Unit
+): Modifier {
+    val latestCount by rememberUpdatedState(candidateCount)
+    val latestOnHaptic by rememberUpdatedState(onEdgeJumpHaptic)
+    val latestIsAtStart by rememberUpdatedState(isAtStart)
+    val latestIsAtEnd by rememberUpdatedState(isAtEnd)
+    val latestCanScrollForward by rememberUpdatedState(canScrollForward)
+    val latestCanScrollBackward by rememberUpdatedState(canScrollBackward)
+    val latestScrollToHead by rememberUpdatedState(scrollToHead)
+    val latestScrollToTail by rememberUpdatedState(scrollToTail)
+    val scope = rememberCoroutineScope()
+    var jumpNonce by remember(stateKey) { mutableIntStateOf(0) }
+    var jumpTarget by remember(stateKey) { mutableStateOf<CandidateEdgeJumpTarget?>(null) }
+    val gestureState = remember(stateKey) { CandidateEdgeJumpGestureState() }
+
+    val connection = remember(stateKey, thresholdPx, minFlingVelocityPx) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (source != NestedScrollSource.UserInput) return Offset.Zero
+                val count = latestCount
+                if (gestureState.triggeredTarget == CandidateEdgeJumpTarget.TAIL && available.x > 0f) {
+                    return Offset(available.x, 0f)
+                }
+                if (gestureState.triggeredTarget == CandidateEdgeJumpTarget.HEAD && available.x < 0f) {
+                    return Offset(available.x, 0f)
+                }
+
+                val canJumpToTail = count > 1 && latestIsAtStart() && latestCanScrollForward()
+                val canJumpToHead = count > 1 && latestIsAtEnd() && latestCanScrollBackward()
+
+                if (available.x > 0f && canJumpToTail) {
+                    gestureState.rightPullPx += available.x
+                    gestureState.leftPullPx = 0f
+                    if (CandidateDisplaySpec.shouldJumpToTailOnRightSwipe(
+                            unconsumedRightPx = gestureState.rightPullPx,
+                            thresholdPx = thresholdPx,
+                            isAtStart = true,
+                            candidateCount = count,
+                            alreadyTriggered = gestureState.triggeredTarget != null
+                        )
+                    ) {
+                        gestureState.triggeredTarget = CandidateEdgeJumpTarget.TAIL
+                        latestOnHaptic()
+                        val lastIdx = (count - 1).coerceAtLeast(0)
+                        scope.launch { latestScrollToTail(lastIdx) }
+                    }
+                    return Offset(available.x, 0f)
+                } else if (available.x < 0f && canJumpToHead) {
+                    gestureState.leftPullPx += available.x
+                    gestureState.rightPullPx = 0f
+                    if (CandidateDisplaySpec.shouldJumpToHeadOnLeftSwipe(
+                            unconsumedLeftPx = gestureState.leftPullPx,
+                            thresholdPx = thresholdPx,
+                            isAtEnd = true,
+                            candidateCount = count,
+                            alreadyTriggered = gestureState.triggeredTarget != null
+                        )
+                    ) {
+                        gestureState.triggeredTarget = CandidateEdgeJumpTarget.HEAD
+                        latestOnHaptic()
+                        scope.launch { latestScrollToHead() }
+                    }
+                    return Offset(available.x, 0f)
+                } else {
+                    if (available.x < 0f || !latestIsAtStart()) {
+                        gestureState.rightPullPx = 0f
+                    }
+                    if (available.x > 0f || !latestIsAtEnd()) {
+                        gestureState.leftPullPx = 0f
+                    }
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                val alreadyTarget = gestureState.triggeredTarget
+                val count = latestCount
+                val resolvedTarget = alreadyTarget ?: when {
+                    CandidateDisplaySpec.shouldJumpToTailOnRightFling(
+                        velocityX = available.x,
+                        minVelocityPx = minFlingVelocityPx,
+                        isAtStart = latestIsAtStart() && latestCanScrollForward(),
+                        candidateCount = count,
+                        alreadyTriggered = false
+                    ) -> CandidateEdgeJumpTarget.TAIL
+
+                    CandidateDisplaySpec.shouldJumpToHeadOnLeftFling(
+                        velocityX = available.x,
+                        minVelocityPx = minFlingVelocityPx,
+                        isAtEnd = latestIsAtEnd() && latestCanScrollBackward(),
+                        candidateCount = count,
+                        alreadyTriggered = false
+                    ) -> CandidateEdgeJumpTarget.HEAD
+
+                    else -> null
+                }
+                gestureState.reset()
+                if (alreadyTarget == null && resolvedTarget != null) {
+                    latestOnHaptic()
+                }
+                if (resolvedTarget != null) {
+                    jumpTarget = resolvedTarget
+                    jumpNonce++
+                    if ((resolvedTarget == CandidateEdgeJumpTarget.TAIL && available.x > 0f) ||
+                        (resolvedTarget == CandidateEdgeJumpTarget.HEAD && available.x < 0f)
+                    ) {
+                        return Velocity(available.x, 0f)
+                    }
+                }
+                return Velocity.Zero
+            }
+        }
+    }
+
+    LaunchedEffect(jumpNonce) {
+        if (jumpNonce > 0) {
+            when (jumpTarget) {
+                CandidateEdgeJumpTarget.TAIL -> {
+                    val lastIdx = (latestCount - 1).coerceAtLeast(0)
+                    if (lastIdx > 0 && latestCanScrollForward()) {
+                        latestScrollToTail(lastIdx)
+                    }
+                }
+
+                CandidateEdgeJumpTarget.HEAD -> {
+                    if (latestCanScrollBackward()) {
+                        latestScrollToHead()
+                    }
+                }
+
+                null -> Unit
+            }
+        }
+    }
+
+    return Modifier
+        .pointerInput(gestureState) {
+            awaitEachGesture {
+                awaitFirstDown(
+                    requireUnconsumed = false,
+                    pass = PointerEventPass.Initial
+                )
+                gestureState.reset()
+            }
+        }
+        .nestedScroll(connection)
+}
+
 @Composable
 private fun CandidateStripBar(
     state: KeyboardUiState,
@@ -917,12 +1098,12 @@ private fun CandidateStripBar(
     val density = LocalDensity.current
     val expandThresholdPx = with(density) { CandidateDisplaySpec.EXPAND_FLICK_THRESHOLD_DP.dp.toPx() }
     val tailJumpThresholdPx = with(density) { CandidateDisplaySpec.TAIL_JUMP_SWIPE_THRESHOLD_DP.dp.toPx() }
+    val tailJumpFlingVelocityPx = with(density) { CandidateDisplaySpec.TAIL_JUMP_FLING_VELOCITY_DP.dp.toPx() }
     val latestHasContent by rememberUpdatedState(hasComposingContent)
     val latestIsExpanded by rememberUpdatedState(state.isCandidateExpanded)
     val latestOnExpand by rememberUpdatedState(onExpandCandidates)
     val latestCandidateCount by rememberUpdatedState(state.candidates.size)
     val latestOnTailJumpHaptic by rememberUpdatedState(onTailJumpHaptic)
-    val stripScope = rememberCoroutineScope()
 
     Column(
         modifier = Modifier
@@ -1003,50 +1184,35 @@ private fun CandidateStripBar(
 
                 if (settings.candidateBarTwoRows) {
                     val candidateGridState = rememberLazyGridState()
-                    val twoRowTailJumpConnection = remember(candidateGridState, tailJumpThresholdPx) {
-                        var unconsumedRightPx = 0f
-                        var triggered = false
-                        object : NestedScrollConnection {
-                            override fun onPostScroll(
-                                consumed: Offset,
-                                available: Offset,
-                                source: NestedScrollSource
-                            ): Offset {
-                                if (source == NestedScrollSource.UserInput) {
-                                    val isAtStart = candidateGridState.firstVisibleItemIndex == 0 &&
-                                        candidateGridState.firstVisibleItemScrollOffset == 0
-                                    if (available.x > 0f && isAtStart) {
-                                        unconsumedRightPx += available.x
-                                        val count = latestCandidateCount
-                                        if (CandidateDisplaySpec.shouldJumpToTailOnRightSwipe(
-                                                unconsumedRightPx = unconsumedRightPx,
-                                                thresholdPx = tailJumpThresholdPx,
-                                                isAtStart = true,
-                                                candidateCount = count,
-                                                alreadyTriggered = triggered
-                                            )
-                                        ) {
-                                            triggered = true
-                                            latestOnTailJumpHaptic()
-                                            stripScope.launch {
-                                                candidateGridState.animateScrollToItem((count - 1).coerceAtLeast(0))
-                                            }
-                                        }
-                                    } else if (available.x < 0f || consumed.x != 0f) {
-                                        unconsumedRightPx = 0f
-                                        triggered = false
-                                    }
-                                }
-                                return Offset.Zero
+                    val twoRowEdgeJumpModifier = rememberCandidateEdgeJumpModifier(
+                        stateKey = candidateGridState,
+                        thresholdPx = tailJumpThresholdPx,
+                        minFlingVelocityPx = tailJumpFlingVelocityPx,
+                        candidateCount = latestCandidateCount,
+                        onEdgeJumpHaptic = latestOnTailJumpHaptic,
+                        isAtStart = {
+                            candidateGridState.firstVisibleItemIndex == 0 &&
+                                candidateGridState.firstVisibleItemScrollOffset <= 4
+                        },
+                        isAtEnd = {
+                            !candidateGridState.canScrollForward &&
+                                candidateGridState.canScrollBackward
+                        },
+                        canScrollForward = { candidateGridState.canScrollForward },
+                        canScrollBackward = { candidateGridState.canScrollBackward },
+                        scrollToHead = {
+                            candidateGridState.animateScrollToItem(0)
+                            if (candidateGridState.canScrollBackward) {
+                                candidateGridState.scrollToItem(0)
                             }
-
-                            override suspend fun onPreFling(available: Velocity): Velocity {
-                                unconsumedRightPx = 0f
-                                triggered = false
-                                return Velocity.Zero
+                        },
+                        scrollToTail = { lastIdx ->
+                            candidateGridState.animateScrollToItem(lastIdx)
+                            if (candidateGridState.canScrollForward) {
+                                candidateGridState.scrollToItem(lastIdx)
                             }
                         }
-                    }
+                    )
                     LaunchedEffect(state.selectedCandidateIndex, state.isConverting, state.candidates) {
                         val idx = state.selectedCandidateIndex
                         if (state.candidates.isNotEmpty() && idx in state.candidates.indices) {
@@ -1066,7 +1232,7 @@ private fun CandidateStripBar(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxSize()
-                            .nestedScroll(twoRowTailJumpConnection)
+                            .then(twoRowEdgeJumpModifier)
                             .testTag("candidate_two_row_grid"),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1087,50 +1253,35 @@ private fun CandidateStripBar(
                     }
                 } else {
                     val candidateListState = rememberLazyListState()
-                    val singleRowTailJumpConnection = remember(candidateListState, tailJumpThresholdPx) {
-                        var unconsumedRightPx = 0f
-                        var triggered = false
-                        object : NestedScrollConnection {
-                            override fun onPostScroll(
-                                consumed: Offset,
-                                available: Offset,
-                                source: NestedScrollSource
-                            ): Offset {
-                                if (source == NestedScrollSource.UserInput) {
-                                    val isAtStart = candidateListState.firstVisibleItemIndex == 0 &&
-                                        candidateListState.firstVisibleItemScrollOffset == 0
-                                    if (available.x > 0f && isAtStart) {
-                                        unconsumedRightPx += available.x
-                                        val count = latestCandidateCount
-                                        if (CandidateDisplaySpec.shouldJumpToTailOnRightSwipe(
-                                                unconsumedRightPx = unconsumedRightPx,
-                                                thresholdPx = tailJumpThresholdPx,
-                                                isAtStart = true,
-                                                candidateCount = count,
-                                                alreadyTriggered = triggered
-                                            )
-                                        ) {
-                                            triggered = true
-                                            latestOnTailJumpHaptic()
-                                            stripScope.launch {
-                                                candidateListState.animateScrollToItem((count - 1).coerceAtLeast(0))
-                                            }
-                                        }
-                                    } else if (available.x < 0f || consumed.x != 0f) {
-                                        unconsumedRightPx = 0f
-                                        triggered = false
-                                    }
-                                }
-                                return Offset.Zero
+                    val singleRowEdgeJumpModifier = rememberCandidateEdgeJumpModifier(
+                        stateKey = candidateListState,
+                        thresholdPx = tailJumpThresholdPx,
+                        minFlingVelocityPx = tailJumpFlingVelocityPx,
+                        candidateCount = latestCandidateCount,
+                        onEdgeJumpHaptic = latestOnTailJumpHaptic,
+                        isAtStart = {
+                            candidateListState.firstVisibleItemIndex == 0 &&
+                                candidateListState.firstVisibleItemScrollOffset <= 4
+                        },
+                        isAtEnd = {
+                            !candidateListState.canScrollForward &&
+                                candidateListState.canScrollBackward
+                        },
+                        canScrollForward = { candidateListState.canScrollForward },
+                        canScrollBackward = { candidateListState.canScrollBackward },
+                        scrollToHead = {
+                            candidateListState.animateScrollToItem(0)
+                            if (candidateListState.canScrollBackward) {
+                                candidateListState.scrollToItem(0)
                             }
-
-                            override suspend fun onPreFling(available: Velocity): Velocity {
-                                unconsumedRightPx = 0f
-                                triggered = false
-                                return Velocity.Zero
+                        },
+                        scrollToTail = { lastIdx ->
+                            candidateListState.animateScrollToItem(lastIdx)
+                            if (candidateListState.canScrollForward) {
+                                candidateListState.scrollToItem(lastIdx)
                             }
                         }
-                    }
+                    )
                     LaunchedEffect(state.selectedCandidateIndex, state.isConverting, state.candidates) {
                         val idx = state.selectedCandidateIndex
                         if (state.candidates.isNotEmpty() && idx in state.candidates.indices) {
@@ -1148,7 +1299,7 @@ private fun CandidateStripBar(
                         state = candidateListState,
                         modifier = Modifier
                             .weight(1f)
-                            .nestedScroll(singleRowTailJumpConnection)
+                            .then(singleRowEdgeJumpModifier)
                             .testTag("candidate_single_row_list"),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         contentPadding = PaddingValues(horizontal = 4.dp),

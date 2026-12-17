@@ -10,7 +10,8 @@ object CandidateDisplaySpec {
     const val TWO_ROW_BAR_HEIGHT_DP = 86f
     const val EXPAND_FLICK_THRESHOLD_DP = 22f
     const val COLLAPSE_FLICK_THRESHOLD_DP = 22f
-    const val TAIL_JUMP_SWIPE_THRESHOLD_DP = 28f
+    const val TAIL_JUMP_SWIPE_THRESHOLD_DP = 24f
+    const val TAIL_JUMP_FLING_VELOCITY_DP = 320f
     const val EXPANDED_GRID_COLUMNS = 4
 
     fun barHeightDp(twoRowEnabled: Boolean): Float =
@@ -49,6 +50,39 @@ object CandidateDisplaySpec {
     ): Boolean {
         if (alreadyTriggered || !isAtStart || candidateCount <= 1) return false
         return unconsumedRightPx >= thresholdPx.coerceAtLeast(1f)
+    }
+
+    fun shouldJumpToTailOnRightFling(
+        velocityX: Float,
+        minVelocityPx: Float,
+        isAtStart: Boolean,
+        candidateCount: Int,
+        alreadyTriggered: Boolean
+    ): Boolean {
+        if (alreadyTriggered || !isAtStart || candidateCount <= 1) return false
+        return velocityX >= minVelocityPx.coerceAtLeast(1f)
+    }
+
+    fun shouldJumpToHeadOnLeftSwipe(
+        unconsumedLeftPx: Float,
+        thresholdPx: Float,
+        isAtEnd: Boolean,
+        candidateCount: Int,
+        alreadyTriggered: Boolean
+    ): Boolean {
+        if (alreadyTriggered || !isAtEnd || candidateCount <= 1) return false
+        return unconsumedLeftPx <= -thresholdPx.coerceAtLeast(1f)
+    }
+
+    fun shouldJumpToHeadOnLeftFling(
+        velocityX: Float,
+        minVelocityPx: Float,
+        isAtEnd: Boolean,
+        candidateCount: Int,
+        alreadyTriggered: Boolean
+    ): Boolean {
+        if (alreadyTriggered || !isAtEnd || candidateCount <= 1) return false
+        return velocityX <= -minVelocityPx.coerceAtLeast(1f)
     }
 
     /**
