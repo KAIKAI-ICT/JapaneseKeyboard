@@ -15,6 +15,9 @@ import com.kazumaproject.markdownhelperkeyboard.data.db.LearnedWordEntity
 import com.kazumaproject.markdownhelperkeyboard.data.db.SumireDatabase
 import com.kazumaproject.markdownhelperkeyboard.data.db.UserDictionaryEntity
 import com.kazumaproject.markdownhelperkeyboard.data.db.UserTemplateEntity
+import androidx.room.withTransaction
+import com.kazumaproject.markdownhelperkeyboard.data.prefs.SumirePreferences
+import com.kazumaproject.markdownhelperkeyboard.data.prefs.SumireSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -43,6 +46,12 @@ data class CustomKeyboardBackupItem(
     val columns: Int,
     val rows: Int,
     val keys: List<CustomKeySpec>
+)
+
+data class UserDictionaryImportReport(
+    val importedCount: Int,
+    val skippedCount: Int,
+    val formatLabel: String
 )
 
 class SumireRepository(
@@ -94,12 +103,50 @@ class SumireRepository(
         json.encodeToString(items)
     }
 
+    suspend fun exportUserDictionaryTsv(): String = withContext(Dispatchers.IO) {
+        val items = db.userDictionaryDao().getAll().map {
+            UserDictionaryBackupItem(it.reading, it.word, it.pos)
+        }
+        MozcTsvDictionaryCodec.encodeTsv(items)
+    }
+
     suspend fun importUserDictionaryJson(raw: String): Int = withContext(Dispatchers.IO) {
         val items = json.decodeFromString<List<UserDictionaryBackupItem>>(raw)
         val entities = items.filter { it.reading.isNotBlank() && it.word.isNotBlank() }
-            .map { UserDictionaryEntity(reading = it.reading.trim(), word = it.word.trim(), pos = it.pos) }
+            .map {
+                UserDictionaryEntity(
+                    reading = it.reading.trim(),
+                    word = it.word.trim(),
+                    pos = MozcTsvDictionaryCodec.normalizePos(it.pos)
+                )
+            }
         db.userDictionaryDao().insertAll(entities)
         entities.size
+    }
+
+    suspend fun importUserDictionaryAuto(raw: String): UserDictionaryImportReport = withContext(Dispatchers.IO) {
+        val parsed = MozcTsvDictionaryCodec.detectFormatAndParse(raw)
+        val existingKeys = db.userDictionaryDao().getAll()
+            .map { it.reading to it.word }
+            .toHashSet()
+        val entities = parsed.entries
+            .filter { (it.reading to it.word) !in existingKeys }
+            .map {
+                UserDictionaryEntity(
+                    reading = it.reading,
+                    word = it.word,
+                    pos = MozcTsvDictionaryCodec.normalizePos(it.pos)
+                )
+            }
+        if (entities.isNotEmpty()) {
+            db.userDictionaryDao().insertAll(entities)
+        }
+        val duplicateSkipped = (parsed.entries.size - entities.size).coerceAtLeast(0)
+        UserDictionaryImportReport(
+            importedCount = entities.size,
+            skippedCount = parsed.skippedCount + duplicateSkipped,
+            formatLabel = parsed.formatLabel
+        )
     }
 
     // --- Snippets / User Templates ---
@@ -375,5 +422,218 @@ class SumireRepository(
             }
         }
         count
+    }
+
+    // --- Full App Backup & Restore ---
+    suspend fun exportFullBackupJson(settings: SumireSettings): String = withContext(Dispatchers.IO) {
+        val userDict = db.userDictionaryDao().getAll().map {
+            UserDictionaryBackupItem(it.reading, it.word, it.pos)
+        }
+        val templates = db.userTemplateDao().getAll().map {
+            UserTemplateBackupItem(it.reading, it.content, it.label)
+        }
+        val learnedWords = db.learnedWordDao().getAll().map {
+            LearnedWordBackupItem(
+                reading = it.reading,
+                surface = it.surface,
+                usageCount = it.usageCount,
+                lastUsedAt = it.lastUsedAt
+            )
+        }
+        val learnedBigrams = db.learnedBigramDao().getAll().map {
+            LearnedBigramBackupItem(
+                previousWord = it.previousWord,
+                nextWord = it.nextWord,
+                usageCount = it.usageCount,
+                lastUsedAt = it.lastUsedAt
+            )
+        }
+        val candidateOrders = db.candidateOrderOverrideDao().getAll()
+            .groupBy { it.input to it.scope }
+            .map { (key, rows) ->
+                CandidateOrderOverrideBackupItem(
+                    input = key.first,
+                    scope = key.second,
+                    candidates = rows.sortedBy { it.rank }.map { it.candidate }
+                )
+            }
+        val customKeyboards = db.customKeyboardDao().getAll().map { entity ->
+            CustomKeyboardBackupItem(
+                name = entity.name,
+                columns = entity.columns,
+                rows = entity.rows,
+                keys = decodeCustomKeys(entity.keysJson)
+            )
+        }
+        val bundle = SumireFullBackupBundle(
+            version = SumireFullBackupBundle.CURRENT_VERSION,
+            exportedAtEpochMs = System.currentTimeMillis(),
+            userDictionary = userDict,
+            userTemplates = templates,
+            learnedWords = learnedWords,
+            learnedBigrams = learnedBigrams,
+            candidateOrderOverrides = candidateOrders,
+            customKeyboards = customKeyboards,
+            settingsSnapshot = SumireFullBackupCodec.settingsToSnapshot(settings)
+        )
+        SumireFullBackupCodec.encode(bundle)
+    }
+
+    suspend fun importFullBackupJson(
+        raw: String,
+        overwriteExisting: Boolean,
+        preferences: SumirePreferences
+    ): FullBackupRestoreReport = withContext(Dispatchers.IO) {
+        val bundle = SumireFullBackupCodec.decode(raw)
+        val now = System.currentTimeMillis()
+        var userWordsImported = 0
+        var templatesImported = 0
+        var learnedWordsImported = 0
+        var learnedBigramsImported = 0
+        var ordersImported = 0
+        var customKeyboardsImported = 0
+
+        db.withTransaction {
+            if (overwriteExisting) {
+                db.userDictionaryDao().deleteAll()
+                db.userTemplateDao().deleteAll()
+                db.learnedWordDao().deleteAll()
+                db.learnedBigramDao().deleteAll()
+                db.candidateOrderOverrideDao().deleteAll()
+                db.customKeyboardDao().deleteAll()
+            }
+
+            val existingDictKeys = if (overwriteExisting) emptySet()
+            else db.userDictionaryDao().getAll().map { it.reading to it.word }.toHashSet()
+            val dictEntities = bundle.userDictionary
+                .filter { it.reading.isNotBlank() && it.word.isNotBlank() }
+                .filter { (it.reading.trim() to it.word.trim()) !in existingDictKeys }
+                .map {
+                    UserDictionaryEntity(
+                        reading = it.reading.trim(),
+                        word = it.word.trim(),
+                        pos = MozcTsvDictionaryCodec.normalizePos(it.pos)
+                    )
+                }
+            if (dictEntities.isNotEmpty()) {
+                db.userDictionaryDao().insertAll(dictEntities)
+            }
+            userWordsImported = dictEntities.size
+
+            val existingTemplateKeys = if (overwriteExisting) emptySet()
+            else db.userTemplateDao().getAll().map { it.reading to it.content }.toHashSet()
+            val templateEntities = bundle.userTemplates
+                .filter { it.reading.isNotBlank() && it.content.isNotEmpty() }
+                .filter { (it.reading.trim() to it.content) !in existingTemplateKeys }
+                .map {
+                    UserTemplateEntity(
+                        reading = it.reading.trim(),
+                        content = it.content,
+                        label = it.label.trim()
+                    )
+                }
+            if (templateEntities.isNotEmpty()) {
+                db.userTemplateDao().insertAll(templateEntities)
+            }
+            templatesImported = templateEntities.size
+
+            val learnedEntities = bundle.learnedWords
+                .filter { it.reading.isNotBlank() && it.surface.isNotBlank() }
+                .map { item ->
+                    val existing = if (overwriteExisting) null
+                    else db.learnedWordDao().findExact(item.reading.trim(), item.surface.trim())
+                    if (existing != null) {
+                        existing.copy(
+                            usageCount = maxOf(existing.usageCount, item.usageCount.coerceAtLeast(1)),
+                            lastUsedAt = maxOf(existing.lastUsedAt, item.lastUsedAt.takeIf { it > 0 } ?: now)
+                        )
+                    } else {
+                        LearnedWordEntity(
+                            reading = item.reading.trim(),
+                            surface = item.surface.trim(),
+                            usageCount = item.usageCount.coerceAtLeast(1),
+                            lastUsedAt = item.lastUsedAt.takeIf { it > 0 } ?: now
+                        )
+                    }
+                }
+            if (learnedEntities.isNotEmpty()) {
+                db.learnedWordDao().insertAll(learnedEntities)
+            }
+            learnedWordsImported = learnedEntities.size
+
+            val bigramEntities = bundle.learnedBigrams
+                .filter { it.previousWord.isNotBlank() && it.nextWord.isNotBlank() }
+                .map { item ->
+                    val existing = if (overwriteExisting) null
+                    else db.learnedBigramDao().findExact(item.previousWord.trim(), item.nextWord.trim())
+                    if (existing != null) {
+                        existing.copy(
+                            usageCount = maxOf(existing.usageCount, item.usageCount.coerceAtLeast(1)),
+                            lastUsedAt = maxOf(existing.lastUsedAt, item.lastUsedAt.takeIf { it > 0 } ?: now)
+                        )
+                    } else {
+                        LearnedBigramEntity(
+                            previousWord = item.previousWord.trim(),
+                            nextWord = item.nextWord.trim(),
+                            usageCount = item.usageCount.coerceAtLeast(1),
+                            lastUsedAt = item.lastUsedAt.takeIf { it > 0 } ?: now
+                        )
+                    }
+                }
+            if (bigramEntities.isNotEmpty()) {
+                db.learnedBigramDao().insertAll(bigramEntities)
+            }
+            learnedBigramsImported = bigramEntities.size
+
+            bundle.candidateOrderOverrides.forEach { rule ->
+                val cleanInput = rule.input.trim()
+                val validCandidates = rule.candidates.filter { it.isNotBlank() }.distinct()
+                if (cleanInput.isNotEmpty() && validCandidates.isNotEmpty()) {
+                    val scope = SumireFullBackupCodec.normalizeScope(rule.scope)
+                    val rows = validCandidates.mapIndexed { idx, cand ->
+                        CandidateOrderOverrideEntity(
+                            input = cleanInput,
+                            scope = scope.name,
+                            candidate = cand,
+                            rank = idx,
+                            createdAt = now,
+                            updatedAt = now
+                        )
+                    }
+                    db.candidateOrderOverrideDao().replaceForRule(cleanInput, scope.name, rows)
+                    ordersImported++
+                }
+            }
+
+            val existingKeyboardNames = if (overwriteExisting) emptySet()
+            else db.customKeyboardDao().getAll().map { it.name }.toHashSet()
+            bundle.customKeyboards.forEachIndexed { idx, item ->
+                if (item.keys.isNotEmpty() && (overwriteExisting || item.name !in existingKeyboardNames)) {
+                    saveCustomKeyboard(
+                        name = item.name,
+                        columns = item.columns.coerceIn(2, 6),
+                        rows = item.rows.coerceIn(2, 6),
+                        keys = item.keys,
+                        activate = overwriteExisting && idx == 0
+                    )
+                    customKeyboardsImported++
+                }
+            }
+        }
+
+        val settingsRestored = bundle.settingsSnapshot?.let { snapshot ->
+            preferences.restoreSettings(SumireFullBackupCodec.snapshotToSettings(snapshot))
+            true
+        } ?: false
+
+        FullBackupRestoreReport(
+            userWordsCount = userWordsImported,
+            templatesCount = templatesImported,
+            learnedWordsCount = learnedWordsImported,
+            learnedBigramsCount = learnedBigramsImported,
+            candidateOrderCount = ordersImported,
+            customKeyboardsCount = customKeyboardsImported,
+            settingsRestored = settingsRestored
+        )
     }
 }

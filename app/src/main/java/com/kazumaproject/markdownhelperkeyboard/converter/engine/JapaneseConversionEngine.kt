@@ -24,11 +24,13 @@ import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.NumeralCounterOrthography
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.buildRomajiCandidates
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.conversion.EnglishSpellCorrector
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.conversion.KanaTypoCorrector
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.conversion.LatticeEdge
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.conversion.LiveConversionPolicy
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.conversion.NextWordPredictor
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.conversion.ViterbiLatticeConverter
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.conversion.ZeroQueryDictionary
 import com.kazumaproject.markdownhelperkeyboard.data.SumireRepository
 import com.kazumaproject.markdownhelperkeyboard.data.db.UserDictionaryEntity
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.SumireSettings
@@ -118,10 +120,11 @@ class JapaneseConversionEngine(
         }
 
         if (!isEnglishMode) {
-            // 6. Bundled Mozc System Dictionary (exact + ConnectionMatrix Viterbi + predictive)
+            // 6. Bundled Mozc System Dictionary (exact + ConnectionMatrix/Segmenter/N-gram Viterbi + predictive)
             val sys = dictStore.systemDict
             val posTable = dictStore.posTable
             val conn = dictStore.connectionMatrix
+            val ngramScorer = if (settings.ngramScoringEnabled) dictStore.ngramScorer else null
             if (sys != null) {
                 val exactHits = sys.exactSearch(input, limit = 16)
                 exactHits.forEach { hit ->
@@ -131,11 +134,12 @@ class JapaneseConversionEngine(
                         ?: LatticeEdge.DEFAULT_POS_ID
                     val bosCost = if (conn != null && lid in 0 until conn.matrixSize) conn.cost(0, lid) else 0
                     val eosCost = if (conn != null && rid in 0 until conn.matrixSize) conn.cost(rid, 0) else 0
+                    val ngramBonus = ngramScorer?.scoreSingleSurface(hit.surface, isStandalone = true) ?: 0
                     candidates += Candidate(
                         string = hit.surface,
                         type = CANDIDATE_TYPE_EXACT_DICTIONARY,
                         length = len.toUByte(),
-                        score = hit.cost + bosCost + eosCost + 3000,
+                        score = hit.cost + bosCost + eosCost + 3000 + ngramBonus,
                         yomi = input,
                         leftId = lid.toShort(),
                         rightId = rid.toShort(),
@@ -144,20 +148,26 @@ class JapaneseConversionEngine(
                     )
                 }
 
-                // Multi-bunsetsu ConnectionMatrix-aware Viterbi segmentation when input length >= 2
+                // Multi-bunsetsu ConnectionMatrix + Mozc Segmenter + N-gram Viterbi when input length >= 2
                 if (len >= 2) {
-                    candidates += buildSegmentedCandidates(sys, input, userWords)
+                    candidates += buildSegmentedCandidates(
+                        sys = sys,
+                        input = input,
+                        prefixUserWords = userWords,
+                        useNgramAndSegmenter = settings.ngramScoringEnabled
+                    )
                 }
 
                 // Predictive completions for prefixes
                 if (len in 1..14) {
                     val predHits = sys.predictiveSearch(input, maxTerms = 12, limitPerTerm = 3)
                     predHits.forEach { hit ->
+                        val ngramBonus = ngramScorer?.scoreSingleSurface(hit.surface, isStandalone = false) ?: 0
                         candidates += Candidate(
                             string = hit.surface,
                             type = CANDIDATE_TYPE_PREDICTION,
                             length = hit.yomi.length.coerceAtMost(255).toUByte(),
-                            score = hit.cost + 7800 + (hit.yomi.length - len) * 550,
+                            score = hit.cost + 7800 + (hit.yomi.length - len) * 550 + ngramBonus,
                             yomi = hit.yomi,
                             fullLength = hit.yomi.length
                         )
@@ -250,7 +260,19 @@ class JapaneseConversionEngine(
                 }
             }
 
-            // 8. Emoji, Emoticon, Symbol candidates
+            // 7.8 Japanese reading -> English word lookup (`english_reading` LOUDS dictionary)
+            dictStore.englishReadingDict?.exactSearch(input, limit = 6)?.forEachIndexed { idx, hit ->
+                candidates += Candidate(
+                    string = hit.surface,
+                    type = CANDIDATE_TYPE_ENGLISH,
+                    length = len.toUByte(),
+                    score = hit.cost + 4400 + idx * 90,
+                    yomi = input,
+                    fullLength = len
+                )
+            }
+
+            // 8. Emoji, Emoticon, Symbol & Zero-Query media candidates
             if (settings.enableEmojiAndKaomoji) {
                 dictStore.emojiDict?.exactSearch(input, 6)?.forEachIndexed { idx, hit ->
                     candidates += Candidate(
@@ -268,6 +290,21 @@ class JapaneseConversionEngine(
                         type = CANDIDATE_TYPE_EMOTICON,
                         length = len.toUByte(),
                         score = 13000 + idx * 40,
+                        yomi = input,
+                        fullLength = len
+                    )
+                }
+                dictStore.zeroQueryDict?.lookupMediaForReading(input, 5)?.forEachIndexed { idx, zq ->
+                    val zType = if (zq.type == ZeroQueryDictionary.TYPE_EMOJI) {
+                        CANDIDATE_TYPE_EMOJI
+                    } else {
+                        CANDIDATE_TYPE_EMOTICON
+                    }
+                    candidates += Candidate(
+                        string = zq.value,
+                        type = zType,
+                        length = len.toUByte(),
+                        score = 12600 + idx * 50,
                         yomi = input,
                         fullLength = len
                     )
@@ -337,7 +374,7 @@ class JapaneseConversionEngine(
                 }
             }
         } else {
-            // English QWERTY mode: Bundled English LOUDS Dictionary + Capitalization variants + Emoji lookup
+            // English QWERTY mode: Bundled English LOUDS Dictionary + QWERTY Spell Correction + Capitalization + Emoji
             val engDict = dictStore.englishDict
             if (engDict != null) {
                 val lower = input.lowercase()
@@ -351,7 +388,8 @@ class JapaneseConversionEngine(
                     isTitleCase -> word.replaceFirstChar { it.uppercaseChar() }
                     else -> word
                 }
-                engDict.exactSearch(lower, limit = 8).forEachIndexed { idx, hit ->
+                val exactHits = engDict.exactSearch(lower, limit = 8)
+                exactHits.forEachIndexed { idx, hit ->
                     candidates += Candidate(
                         string = adaptCase(hit.surface),
                         type = CANDIDATE_TYPE_ENGLISH,
@@ -374,6 +412,37 @@ class JapaneseConversionEngine(
                                 fullLength = hit.yomi.length
                             )
                         }
+                }
+                // QWERTY edit-distance spell correction when exact hits are sparse
+                if (settings.englishSpellCorrectionEnabled && len >= 3 && exactHits.size <= 1) {
+                    val pool = ArrayList<Pair<String, Int>>(24)
+                    val variants = EnglishSpellCorrector.generateQueryVariants(lower)
+                    for (variant in variants) {
+                        engDict.exactSearch(variant, limit = 2).forEach { hit ->
+                            pool.add(hit.surface to hit.cost)
+                        }
+                    }
+                    if (len >= 3) {
+                        val prefixSeed = lower.take(minOf(3, len))
+                        engDict.predictiveSearch(prefixSeed, maxTerms = 16, limitPerTerm = 1).forEach { hit ->
+                            pool.add(hit.surface to hit.cost)
+                        }
+                    }
+                    val rankedCorrections = EnglishSpellCorrector.rankCorrections(
+                        input = lower,
+                        candidates = pool,
+                        maxResults = 4
+                    )
+                    rankedCorrections.forEachIndexed { idx, corr ->
+                        candidates += Candidate(
+                            string = adaptCase(corr.word),
+                            type = CANDIDATE_TYPE_ENGLISH,
+                            length = len.toUByte(),
+                            score = 3100 + corr.penalty + idx * 60,
+                            yomi = input,
+                            fullLength = len
+                        )
+                    }
                 }
             }
             if (settings.enableEmojiAndKaomoji) {
@@ -455,26 +524,41 @@ class JapaneseConversionEngine(
         } else {
             emptyList()
         }
+        val zeroQuery = dictStore.zeroQueryDict?.predictNext(
+            previousWord = previousWord,
+            includeEmojiAndEmoticon = settings.enableEmojiAndKaomoji,
+            maxResults = 8
+        ).orEmpty()
+        val ngramNext = if (settings.ngramScoringEnabled) {
+            dictStore.ngramScorer?.nextWords(previousWord, maxResults = 5).orEmpty()
+        } else {
+            emptyList()
+        }
         NextWordPredictor.predict(
             previousWord = previousWord,
             learnedBigrams = learned,
-            maxResults = 8
+            zeroQuerySuggestions = zeroQuery,
+            ngramSuggestions = ngramNext,
+            maxResults = 10
         )
     }
 
     /**
      * ConnectionMatrix-aware N-best Viterbi beam search over commonPrefixSearch hits from the Mozc LOUDS trie,
-     * plus first-clause partial candidates for multi-bunsetsu input.
+     * plus Mozc Segmenter boundary adjustments, N-gram path re-ranking, and first-clause partial candidates.
      */
     private fun buildSegmentedCandidates(
         sys: LoudsTripleDictionary,
         input: String,
-        prefixUserWords: List<UserDictionaryEntity>
+        prefixUserWords: List<UserDictionaryEntity>,
+        useNgramAndSegmenter: Boolean
     ): List<Candidate> {
         val n = input.length
         val posTable = dictStore.posTable
         val conn = dictStore.connectionMatrix
         val readingCorrection = dictStore.readingCorrectionDict
+        val segmenter = if (useNgramAndSegmenter) dictStore.segmenterTable else null
+        val ngramScorer = if (useNgramAndSegmenter) dictStore.ngramScorer else null
 
         val paths = ViterbiLatticeConverter.convert(
             reading = input,
@@ -538,6 +622,12 @@ class JapaneseConversionEngine(
                 } else {
                     2500
                 }
+            },
+            segmentTransitionAdjustment = { rid, lid ->
+                segmenter?.boundaryCostAdjustment(rid, lid) ?: 0
+            },
+            pathScoreAdjustment = { segments ->
+                ngramScorer?.scoreSegments(segments) ?: 0
             }
         )
 

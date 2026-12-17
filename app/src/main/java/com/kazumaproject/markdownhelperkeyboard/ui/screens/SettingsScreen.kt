@@ -1,5 +1,8 @@
 package com.kazumaproject.markdownhelperkeyboard.ui.screens
 
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -24,13 +27,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
@@ -52,11 +58,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -82,6 +90,7 @@ import com.kazumaproject.markdownhelperkeyboard.ui.SumireViewModel
 import com.kazumaproject.markdownhelperkeyboard.ui.theme.KeyboardSkinPalette
 import com.kazumaproject.markdownhelperkeyboard.ui.theme.SumireMonoFont
 import com.kazumaproject.markdownhelperkeyboard.ui.theme.paletteForPreset
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 @Composable
@@ -89,10 +98,40 @@ fun SettingsScreen(
     viewModel: SumireViewModel,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val systemDark = isSystemInDarkTheme()
     var showLicensesDialog by remember { mutableStateOf(false) }
     var editingColorSlot by remember { mutableStateOf<CustomThemeColorSlot?>(null) }
+    var pendingRestoreRawJson by remember { mutableStateOf<String?>(null) }
+
+    val fullBackupExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val backupJson = viewModel.repository.exportFullBackupJson(settings)
+                context.contentResolver.openOutputStream(uri)?.use { it.write(backupJson.toByteArray()) }
+                Toast.makeText(context, "全体バックアップを保存しました", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    val fullBackupImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText().orEmpty()
+                if (raw.isBlank()) {
+                    Toast.makeText(context, "バックアップファイルが空です", Toast.LENGTH_SHORT).show()
+                } else {
+                    pendingRestoreRawJson = raw
+                }
+            }
+        }
+    }
 
     Column(
         modifier = modifier
@@ -436,6 +475,26 @@ fun SettingsScreen(
                         onValueChange = { viewModel.setDeleteLongFlickExtraDp(it) },
                         valueRange = 24f..96f,
                         modifier = Modifier.testTag("delete_long_flick_extra_slider")
+                    )
+                }
+
+                Column {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("スペース横スワイプ移動感度 (1文字あたり)", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            text = "${settings.spaceSwipeStepDp.roundToInt()} dp",
+                            fontFamily = SumireMonoFont,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Slider(
+                        value = settings.spaceSwipeStepDp,
+                        onValueChange = { viewModel.setSpaceSwipeStepDp(it) },
+                        valueRange = 8f..32f,
+                        modifier = Modifier.testTag("space_swipe_step_slider")
                     )
                 }
 
@@ -868,12 +927,101 @@ fun SettingsScreen(
                 )
                 HorizontalDivider()
                 SettingSwitchRow(
+                    title = "N-gram・文節境界・Zero-Query 予測強化",
+                    subtitle = "同梱の N-gram 統計、文節コスト、記号/助数詞 Zero-Query 予測を変換へ統合",
+                    checked = settings.ngramScoringEnabled,
+                    testTag = "switch_ngram_scoring",
+                    onCheckedChange = { viewModel.setBoolSetting("ngram_scoring", it) }
+                )
+                HorizontalDivider()
+                SettingSwitchRow(
+                    title = "英語 QWERTY スペル補正",
+                    subtitle = "ABC 配列で隣接キー誤入力や文字転置のスペル候補を自動提案",
+                    checked = settings.englishSpellCorrectionEnabled,
+                    testTag = "switch_english_spell_correction",
+                    onCheckedChange = { viewModel.setBoolSetting("english_spell_correction", it) }
+                )
+                HorizontalDivider()
+                SettingSwitchRow(
+                    title = "スペースキー横スワイプでカーソル移動",
+                    subtitle = "変換前・待機中にスペースキーを左右へスワイプして文字カーソルを連続移動",
+                    checked = settings.spaceSwipeCursorEnabled,
+                    testTag = "switch_space_swipe_cursor",
+                    onCheckedChange = { viewModel.setBoolSetting("space_swipe_cursor", it) }
+                )
+                HorizontalDivider()
+                SettingSwitchRow(
+                    title = "ツールバーに音声入力切替ボタンを表示",
+                    subtitle = "マイクアイコンの1タップで端末の音声入力 IME サブタイプへ切替",
+                    checked = settings.showVoiceInputButton,
+                    testTag = "switch_show_voice_input",
+                    onCheckedChange = { viewModel.setBoolSetting("show_voice_input", it) }
+                )
+                HorizontalDivider()
+                SettingSwitchRow(
+                    title = "コピーの自動クリップボード履歴保存",
+                    subtitle = "他アプリでコピーしたテキストを自動保存（パスワード等の機密クリップは除外）",
+                    checked = settings.autoClipboardCaptureEnabled,
+                    testTag = "switch_auto_clipboard_capture",
+                    onCheckedChange = { viewModel.setBoolSetting("auto_clipboard_capture", it) }
+                )
+                HorizontalDivider()
+                SettingSwitchRow(
                     title = "絵文字・顔文字・ことわざ候補",
                     subtitle = "分類辞書による関連シンボル提案",
                     checked = settings.enableEmojiAndKaomoji,
                     testTag = "switch_emoji",
                     onCheckedChange = { viewModel.setBoolSetting("emoji", it) }
                 )
+            }
+        }
+
+        // Full App Backup & Restore
+        ElevatedCard(
+            colors = CardDefaults.elevatedCardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+            ),
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Default.Backup, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text("全体バックアップと復元", style = MaterialTheme.typography.titleMedium)
+                }
+                Text(
+                    text = "ユーザー辞書・定型文・学習データ（バイグラム含む）・候補順序ルール・カスタム配列・すべての設定（カスタム3色テーマ含む）を1つの JSON ファイルに保存します。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { fullBackupExportLauncher.launch("sumire-full-backup.json") },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("full_backup_export_button")
+                    ) {
+                        Icon(Icons.Default.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("バックアップ保存")
+                    }
+                    OutlinedButton(
+                        onClick = { fullBackupImportLauncher.launch(arrayOf("application/json", "text/*", "*/*")) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("full_backup_restore_button")
+                    ) {
+                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("ファイルから復元")
+                    }
+                }
             }
         }
 
@@ -958,6 +1106,76 @@ fun SettingsScreen(
             onApply = { argb ->
                 viewModel.setCustomThemeColor(activeSlot, argb)
                 editingColorSlot = null
+            }
+        )
+    }
+
+    val restorePayload = pendingRestoreRawJson
+    if (restorePayload != null) {
+        AlertDialog(
+            onDismissRequest = { pendingRestoreRawJson = null },
+            modifier = Modifier.testTag("full_backup_restore_mode_dialog"),
+            title = { Text("バックアップの復元方法を選択") },
+            text = {
+                Text(
+                    "「既存データへマージ」は現在の辞書や配列を保持したまま不足分を追加します。\n" +
+                        "「上書き復元」は現在の辞書・学習・カスタム配列を消去してからバックアップ内容で置き換えます。"
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingRestoreRawJson = null
+                        scope.launch {
+                            val report = runCatching {
+                                viewModel.repository.importFullBackupJson(
+                                    raw = restorePayload,
+                                    overwriteExisting = false,
+                                    preferences = viewModel.preferences
+                                )
+                            }.getOrNull()
+                            val msg = if (report != null) {
+                                "マージ復元完了: 辞書${report.userWordsCount}件 / 定型文${report.templatesCount}件 / 学習${report.learnedWordsCount}件"
+                            } else {
+                                "バックアップファイルの形式が正しくありません"
+                            }
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                        }
+                    },
+                    modifier = Modifier.testTag("full_backup_merge_button")
+                ) {
+                    Text("既存データへマージ")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(onClick = { pendingRestoreRawJson = null }) {
+                        Text("キャンセル")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            pendingRestoreRawJson = null
+                            scope.launch {
+                                val report = runCatching {
+                                    viewModel.repository.importFullBackupJson(
+                                        raw = restorePayload,
+                                        overwriteExisting = true,
+                                        preferences = viewModel.preferences
+                                    )
+                                }.getOrNull()
+                                val msg = if (report != null) {
+                                    "上書き復元完了: 辞書${report.userWordsCount}件 / 定型文${report.templatesCount}件 / 学習${report.learnedWordsCount}件"
+                                } else {
+                                    "バックアップファイルの形式が正しくありません"
+                                }
+                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                            }
+                        },
+                        modifier = Modifier.testTag("full_backup_overwrite_button")
+                    ) {
+                        Text("上書き復元")
+                    }
+                }
             }
         )
     }

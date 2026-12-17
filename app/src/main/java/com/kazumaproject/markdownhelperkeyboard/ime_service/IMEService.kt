@@ -1,5 +1,6 @@
 package com.kazumaproject.markdownhelperkeyboard.ime_service
 
+import android.content.ClipboardManager
 import android.inputmethodservice.InputMethodService
 import android.view.KeyEvent
 import android.view.View
@@ -29,6 +30,7 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.kazumaproject.markdownhelperkeyboard.SumireApplication
+import com.kazumaproject.markdownhelperkeyboard.clipboard_history.ClipboardCapturePolicy
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.delete.EditorTextConnection
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.SumireSettings
 import com.kazumaproject.markdownhelperkeyboard.keyboard.ImeTarget
@@ -41,6 +43,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 class IMEService : InputMethodService(), LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner {
 
@@ -54,6 +57,13 @@ class IMEService : InputMethodService(), LifecycleOwner, ViewModelStoreOwner, Sa
     override val savedStateRegistry: SavedStateRegistry get() = savedStateRegistryController.savedStateRegistry
 
     private lateinit var controller: KeyboardController
+    private var clipboardManager: ClipboardManager? = null
+    private var autoClipboardCaptureEnabled: Boolean = true
+    private var lastCapturedClipboardText: String? = null
+
+    private val primaryClipListener = ClipboardManager.OnPrimaryClipChangedListener {
+        capturePrimaryClipIfAllowed()
+    }
 
     private val imeTarget = object : ImeTarget {
         override fun setComposingText(text: String) {
@@ -69,8 +79,11 @@ class IMEService : InputMethodService(), LifecycleOwner, ViewModelStoreOwner, Sa
         }
 
         override fun moveCursor(delta: Int) {
+            if (delta == 0) return
             val keyCode = if (delta < 0) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT
-            sendDownUpKeyEvents(keyCode)
+            repeat(abs(delta).coerceAtMost(8)) {
+                sendDownUpKeyEvents(keyCode)
+            }
         }
 
         override fun sendEnter() {
@@ -93,6 +106,14 @@ class IMEService : InputMethodService(), LifecycleOwner, ViewModelStoreOwner, Sa
 
         override fun showNotice(message: String) {
             Toast.makeText(this@IMEService, message, Toast.LENGTH_SHORT).show()
+        }
+
+        override fun requestVoiceInput(): Boolean {
+            val switched = VoiceInputCoordinator.switchToVoiceInput(this@IMEService)
+            if (!switched) {
+                showNotice("有効な音声入力が見つかりません（端末設定で音声入力を有効にしてください）")
+            }
+            return switched
         }
     }
 
@@ -182,8 +203,13 @@ class IMEService : InputMethodService(), LifecycleOwner, ViewModelStoreOwner, Sa
         )
         controller.attachTarget(imeTarget)
 
+        clipboardManager = (getSystemService(CLIPBOARD_SERVICE) as? ClipboardManager)?.also { cm ->
+            cm.addPrimaryClipChangedListener(primaryClipListener)
+        }
+
         serviceScope.launch {
             app.preferences.settingsFlow.collect { settings ->
+                autoClipboardCaptureEnabled = settings.autoClipboardCaptureEnabled
                 controller.updateSettings(settings)
             }
         }
@@ -233,6 +259,7 @@ class IMEService : InputMethodService(), LifecycleOwner, ViewModelStoreOwner, Sa
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
         controller.clearComposing()
         controller.applyEditorInputType(info?.inputType ?: 0, restarting)
+        capturePrimaryClipIfAllowed()
         controller.refreshDrawers()
     }
 
@@ -245,9 +272,33 @@ class IMEService : InputMethodService(), LifecycleOwner, ViewModelStoreOwner, Sa
     }
 
     override fun onDestroy() {
+        clipboardManager?.removePrimaryClipChangedListener(primaryClipListener)
+        clipboardManager = null
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
         store.clear()
         serviceScope.cancel()
         super.onDestroy()
+    }
+
+    private fun capturePrimaryClipIfAllowed() {
+        if (!autoClipboardCaptureEnabled) return
+        val cm = clipboardManager ?: return
+        val clip = runCatching { cm.primaryClip }.getOrNull() ?: return
+        if (clip.itemCount <= 0) return
+        val isSensitive = ClipboardCapturePolicy.isClipSensitive(clip.description)
+        val rawText = runCatching {
+            clip.getItemAt(0)?.coerceToText(this)?.toString()
+        }.getOrNull()
+        val accepted = ClipboardCapturePolicy.evaluateCaptureCandidate(
+            text = rawText,
+            isSensitive = isSensitive,
+            autoCaptureEnabled = autoClipboardCaptureEnabled,
+            lastCapturedText = lastCapturedClipboardText
+        ) ?: return
+        lastCapturedClipboardText = accepted
+        val app = application as SumireApplication
+        serviceScope.launch {
+            app.repository.addClipboardText(accepted)
+        }
     }
 }

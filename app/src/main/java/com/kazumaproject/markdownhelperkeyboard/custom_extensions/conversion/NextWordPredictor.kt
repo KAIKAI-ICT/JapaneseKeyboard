@@ -80,6 +80,8 @@ object NextWordPredictor {
     fun predict(
         previousWord: String,
         learnedBigrams: List<String> = emptyList(),
+        zeroQuerySuggestions: List<String> = emptyList(),
+        ngramSuggestions: List<String> = emptyList(),
         maxResults: Int = 8
     ): List<String> {
         val key = previousWord.trim()
@@ -87,6 +89,16 @@ object NextWordPredictor {
 
         val merged = LinkedHashSet<String>(maxResults * 2)
         for (item in learnedBigrams) {
+            if (item.isNotBlank() && item != key) {
+                merged.add(item)
+            }
+        }
+        for (item in zeroQuerySuggestions) {
+            if (item.isNotBlank() && item != key) {
+                merged.add(item)
+            }
+        }
+        for (item in ngramSuggestions) {
             if (item.isNotBlank() && item != key) {
                 merged.add(item)
             }

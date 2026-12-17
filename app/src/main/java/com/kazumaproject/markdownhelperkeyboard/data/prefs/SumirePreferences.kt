@@ -89,6 +89,12 @@ data class SumireSettings(
     val liveConversionEnabled: Boolean = false,
     val nextWordPredictionEnabled: Boolean = true,
     val kanaTypoCorrectionEnabled: Boolean = true,
+    val ngramScoringEnabled: Boolean = true,
+    val englishSpellCorrectionEnabled: Boolean = true,
+    val spaceSwipeCursorEnabled: Boolean = true,
+    val spaceSwipeStepDp: Float = 14f,
+    val showVoiceInputButton: Boolean = true,
+    val autoClipboardCaptureEnabled: Boolean = true,
     val showFormulaCandidates: Boolean = true,
     val showCalculationCandidates: Boolean = true,
     val showDateEraCandidates: Boolean = true,
@@ -137,6 +143,12 @@ class SumirePreferences(private val context: Context) {
         val LIVE_CONVERSION_ENABLED = booleanPreferencesKey("live_conversion_enabled_preference")
         val NEXT_WORD_PREDICTION_ENABLED = booleanPreferencesKey("next_word_prediction_enabled_preference")
         val KANA_TYPO_CORRECTION_ENABLED = booleanPreferencesKey("kana_typo_correction_enabled_preference")
+        val NGRAM_SCORING_ENABLED = booleanPreferencesKey("ngram_scoring_enabled_preference")
+        val ENGLISH_SPELL_CORRECTION_ENABLED = booleanPreferencesKey("english_spell_correction_enabled_preference")
+        val SPACE_SWIPE_CURSOR_ENABLED = booleanPreferencesKey("space_swipe_cursor_enabled_preference")
+        val SPACE_SWIPE_STEP_DP = floatPreferencesKey("space_swipe_step_dp_preference")
+        val SHOW_VOICE_INPUT_BUTTON = booleanPreferencesKey("show_voice_input_button_preference")
+        val AUTO_CLIPBOARD_CAPTURE_ENABLED = booleanPreferencesKey("auto_clipboard_capture_enabled_preference")
         val SHOW_FORMULA_CANDIDATES = booleanPreferencesKey("show_formula_candidates")
         val SHOW_CALCULATION_CANDIDATES = booleanPreferencesKey("show_calculation_candidates")
         val SHOW_DATE_ERA_CANDIDATES = booleanPreferencesKey("show_date_era_candidates")
@@ -211,6 +223,12 @@ class SumirePreferences(private val context: Context) {
             liveConversionEnabled = prefs[Keys.LIVE_CONVERSION_ENABLED] ?: false,
             nextWordPredictionEnabled = prefs[Keys.NEXT_WORD_PREDICTION_ENABLED] ?: true,
             kanaTypoCorrectionEnabled = prefs[Keys.KANA_TYPO_CORRECTION_ENABLED] ?: true,
+            ngramScoringEnabled = prefs[Keys.NGRAM_SCORING_ENABLED] ?: true,
+            englishSpellCorrectionEnabled = prefs[Keys.ENGLISH_SPELL_CORRECTION_ENABLED] ?: true,
+            spaceSwipeCursorEnabled = prefs[Keys.SPACE_SWIPE_CURSOR_ENABLED] ?: true,
+            spaceSwipeStepDp = (prefs[Keys.SPACE_SWIPE_STEP_DP] ?: 14f).coerceIn(8f, 32f),
+            showVoiceInputButton = prefs[Keys.SHOW_VOICE_INPUT_BUTTON] ?: true,
+            autoClipboardCaptureEnabled = prefs[Keys.AUTO_CLIPBOARD_CAPTURE_ENABLED] ?: true,
             showFormulaCandidates = prefs[Keys.SHOW_FORMULA_CANDIDATES] ?: true,
             showCalculationCandidates = prefs[Keys.SHOW_CALCULATION_CANDIDATES] ?: true,
             showDateEraCandidates = prefs[Keys.SHOW_DATE_ERA_CANDIDATES] ?: true,
@@ -357,6 +375,12 @@ class SumirePreferences(private val context: Context) {
         }
     }
 
+    suspend fun updateSpaceSwipeStepDp(stepDp: Float) {
+        context.sumireDataStore.edit {
+            it[Keys.SPACE_SWIPE_STEP_DP] = stepDp.coerceIn(8f, 32f)
+        }
+    }
+
     suspend fun updateBooleanSetting(keyName: String, value: Boolean) {
         context.sumireDataStore.edit { prefs ->
             when (keyName) {
@@ -367,6 +391,11 @@ class SumirePreferences(private val context: Context) {
                 "live_conversion" -> prefs[Keys.LIVE_CONVERSION_ENABLED] = value
                 "next_word_prediction" -> prefs[Keys.NEXT_WORD_PREDICTION_ENABLED] = value
                 "kana_typo_correction" -> prefs[Keys.KANA_TYPO_CORRECTION_ENABLED] = value
+                "ngram_scoring" -> prefs[Keys.NGRAM_SCORING_ENABLED] = value
+                "english_spell_correction" -> prefs[Keys.ENGLISH_SPELL_CORRECTION_ENABLED] = value
+                "space_swipe_cursor" -> prefs[Keys.SPACE_SWIPE_CURSOR_ENABLED] = value
+                "show_voice_input" -> prefs[Keys.SHOW_VOICE_INPUT_BUTTON] = value
+                "auto_clipboard_capture" -> prefs[Keys.AUTO_CLIPBOARD_CAPTURE_ENABLED] = value
                 "english_auto_cap" -> prefs[Keys.ENGLISH_AUTO_CAPITALIZE] = value
                 "english_double_space" -> prefs[Keys.ENGLISH_DOUBLE_SPACE_PERIOD] = value
                 "delete_left" -> prefs[Keys.DELETE_KEY_FLICK_LEFT] = value
@@ -385,6 +414,68 @@ class SumirePreferences(private val context: Context) {
                 "learning" -> prefs[Keys.ENABLE_LEARNING] = value
                 "emoji" -> prefs[Keys.ENABLE_EMOJI_KAOMOJI] = value
             }
+        }
+    }
+
+    suspend fun restoreSettings(settings: SumireSettings) {
+        val enabled = InputModeManager.decodeEnabledModes(settings.enabledModes.map { it.name }.toSet())
+        val safeDefault = InputModeManager.resolveValidMode(settings.defaultMode, enabled)
+        val profile = settings.customThemeProfile.normalized()
+        val encodedSymbols = RecentSymbolHistoryManager.encodeJson(settings.recentSymbols)
+        context.sumireDataStore.edit { prefs ->
+            prefs[Keys.THEME_PRESET] = settings.themePreset.name
+            prefs[Keys.CUSTOM_THEME_BG_COLOR] = profile.backgroundArgb
+            prefs[Keys.CUSTOM_THEME_KEY_COLOR] = profile.keyArgb
+            prefs[Keys.CUSTOM_THEME_ACCENT_COLOR] = profile.accentArgb
+            prefs[Keys.DEFAULT_MODE] = safeDefault.name
+            prefs[Keys.ENABLED_MODES] = InputModeManager.encodeEnabledModes(enabled)
+            prefs[Keys.TENKEY_INPUT_STYLE] = settings.tenKeyInputStyle.name
+            prefs[Keys.TENKEY_LEFT_KEY_ACTION] = settings.tenKeyLeftKeyAction.name
+            prefs[Keys.SHOW_TOOLBAR_MODE_CHIP] = settings.showToolbarModeChip
+            prefs[Keys.NUMBER_PAD_FULL_WIDTH_DIGITS] = settings.numberPadFullWidthDigits
+            prefs[Keys.KANA_FULL_WIDTH_SPACE] = settings.kanaFullWidthSpace
+            prefs[Keys.SHOW_QWERTY_NUMBER_ROW] = settings.showQwertyNumberRow
+            prefs[Keys.QWERTY_ABC_OFF_ROMAJI_BEHAVIOR] = settings.qwertyAbcOffRomajiBehavior.name
+            prefs[Keys.QWERTY_FLICK_UP_MODE] = settings.qwertyFlickUpMode.name
+            prefs[Keys.ENGLISH_AUTO_CAPITALIZE] = settings.englishAutoCapitalize
+            prefs[Keys.ENGLISH_DOUBLE_SPACE_PERIOD] = settings.englishDoubleSpacePeriod
+            prefs[Keys.KEY_HEIGHT_DP] = settings.keyHeightDp.coerceIn(40f, 68f)
+            prefs[Keys.KEYBOARD_BOTTOM_OFFSET_DP] =
+                KeyboardPositionSpec.clampBottomOffsetDp(settings.keyboardBottomOffsetDp)
+            prefs[Keys.KEYBOARD_SIDE_MARGIN_DP] =
+                KeyboardPositionSpec.clampSideMarginDp(settings.keyboardSideMarginDp)
+            prefs[Keys.KEYBOARD_HORIZONTAL_ALIGNMENT] = settings.keyboardHorizontalAlignment.name
+            prefs[Keys.ONE_HANDED_MODE] = settings.oneHandedMode.name
+            prefs[Keys.FLICK_SENSITIVITY_DP] = settings.flickSensitivityDp.coerceIn(18f, 52f)
+            prefs[Keys.TOUCH_OFFSET_X_DP] = TouchOffsetResolver.clampOffsetDp(settings.touchOffsetXDp)
+            prefs[Keys.TOUCH_OFFSET_Y_DP] = TouchOffsetResolver.clampOffsetDp(settings.touchOffsetYDp)
+            prefs[Keys.DELETE_KEY_LONG_FLICK_EXTRA_DP] =
+                settings.deleteKeyLongFlickExtraDp.coerceIn(24f, 96f)
+            prefs[Keys.DELETE_KEY_FLICK_LEFT] = settings.deleteKeyFlickLeft
+            prefs[Keys.DELETE_KEY_FLICK_UP] = settings.deleteKeyFlickUp
+            prefs[Keys.DELETE_KEY_FLICK_DOWN] = settings.deleteKeyFlickDown
+            prefs[Keys.SHOW_KEY_POPUP] = settings.showKeyPopup
+            prefs[Keys.SHOW_FLICK_CROSS_GUIDE] = settings.showFlickCrossGuide
+            prefs[Keys.HAPTIC_FEEDBACK] = settings.hapticFeedback
+            prefs[Keys.SOUND_FEEDBACK] = settings.soundFeedback
+            prefs[Keys.LIVE_CONVERSION_ENABLED] = settings.liveConversionEnabled
+            prefs[Keys.NEXT_WORD_PREDICTION_ENABLED] = settings.nextWordPredictionEnabled
+            prefs[Keys.KANA_TYPO_CORRECTION_ENABLED] = settings.kanaTypoCorrectionEnabled
+            prefs[Keys.NGRAM_SCORING_ENABLED] = settings.ngramScoringEnabled
+            prefs[Keys.ENGLISH_SPELL_CORRECTION_ENABLED] = settings.englishSpellCorrectionEnabled
+            prefs[Keys.SPACE_SWIPE_CURSOR_ENABLED] = settings.spaceSwipeCursorEnabled
+            prefs[Keys.SPACE_SWIPE_STEP_DP] = settings.spaceSwipeStepDp.coerceIn(8f, 32f)
+            prefs[Keys.SHOW_VOICE_INPUT_BUTTON] = settings.showVoiceInputButton
+            prefs[Keys.AUTO_CLIPBOARD_CAPTURE_ENABLED] = settings.autoClipboardCaptureEnabled
+            prefs[Keys.SHOW_FORMULA_CANDIDATES] = settings.showFormulaCandidates
+            prefs[Keys.SHOW_CALCULATION_CANDIDATES] = settings.showCalculationCandidates
+            prefs[Keys.SHOW_DATE_ERA_CANDIDATES] = settings.showDateEraCandidates
+            prefs[Keys.SHOW_KANA_DATETIME_CANDIDATES] = settings.showKanaDateTimeCandidates
+            prefs[Keys.SHOW_MARKDOWN_TOOLBAR] = settings.showMarkdownToolbar
+            prefs[Keys.CANDIDATE_BAR_TWO_ROWS] = settings.candidateBarTwoRows
+            prefs[Keys.ENABLE_LEARNING] = settings.enableLearning
+            prefs[Keys.ENABLE_EMOJI_KAOMOJI] = settings.enableEmojiAndKaomoji
+            prefs[Keys.RECENT_SYMBOLS_JSON] = encodedSymbols
         }
     }
 }

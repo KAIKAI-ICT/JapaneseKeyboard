@@ -118,8 +118,14 @@ interface LearnedWordDao {
     @Query("SELECT * FROM learned_words WHERE reading = :reading AND surface = :surface LIMIT 1")
     suspend fun findExact(reading: String, surface: String): LearnedWordEntity?
 
+    @Query("SELECT * FROM learned_words ORDER BY lastUsedAt DESC")
+    suspend fun getAll(): List<LearnedWordEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: LearnedWordEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(entities: List<LearnedWordEntity>)
 
     @Query("DELETE FROM learned_words WHERE id = :id")
     suspend fun deleteById(id: Long)
@@ -154,8 +160,14 @@ interface LearnedBigramDao {
     @Query("SELECT * FROM learned_bigrams WHERE previousWord = :previousWord AND nextWord = :nextWord LIMIT 1")
     suspend fun findExact(previousWord: String, nextWord: String): LearnedBigramEntity?
 
+    @Query("SELECT * FROM learned_bigrams ORDER BY lastUsedAt DESC")
+    suspend fun getAll(): List<LearnedBigramEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: LearnedBigramEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(entities: List<LearnedBigramEntity>)
 
     @Query("DELETE FROM learned_bigrams")
     suspend fun deleteAll()
@@ -208,4 +220,7 @@ interface CustomKeyboardDao {
 
     @Query("DELETE FROM custom_keyboards WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM custom_keyboards")
+    suspend fun deleteAll()
 }

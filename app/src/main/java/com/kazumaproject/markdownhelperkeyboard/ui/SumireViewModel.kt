@@ -287,6 +287,11 @@ class SumireViewModel(
         override fun showNotice(message: String) {
             showMessage(message)
         }
+
+        override fun requestVoiceInput(): Boolean {
+            showMessage("音声入力への切替は実際のキーボード（IME）入力時に動作します")
+            return false
+        }
     }
 
     init {
@@ -630,6 +635,7 @@ class SumireViewModel(
     fun setTouchOffsetYDp(offsetDp: Float) = viewModelScope.launch { preferences.updateTouchOffsetYDp(offsetDp) }
     fun resetTouchOffsetDp() = viewModelScope.launch { preferences.resetTouchOffsetDp() }
     fun setDeleteLongFlickExtraDp(extraDp: Float) = viewModelScope.launch { preferences.updateDeleteLongFlickExtraDp(extraDp) }
+    fun setSpaceSwipeStepDp(stepDp: Float) = viewModelScope.launch { preferences.updateSpaceSwipeStepDp(stepDp) }
     fun setBoolSetting(key: String, value: Boolean) = viewModelScope.launch { preferences.updateBooleanSetting(key, value) }
 
     class Factory(private val app: SumireApplication) : ViewModelProvider.Factory {

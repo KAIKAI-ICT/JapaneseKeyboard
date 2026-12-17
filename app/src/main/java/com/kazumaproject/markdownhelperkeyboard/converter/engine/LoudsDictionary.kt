@@ -4,6 +4,10 @@ import android.content.Context
 import android.util.Log
 import com.kazumaproject.markdownhelperkeyboard.converter.ConnectionMatrix
 import com.kazumaproject.markdownhelperkeyboard.converter.bitset.SuccinctBitVector
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.conversion.GnkjNgramLoader
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.conversion.MozcSegmenterTable
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.conversion.NgramScorer
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.conversion.ZeroQueryDictionary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.BufferedInputStream
@@ -307,6 +311,14 @@ class SumireDictionaryStore(private val context: Context) {
         private set
     @Volatile var readingCorrectionDict: LoudsTripleDictionary? = null
         private set
+    @Volatile var englishReadingDict: LoudsTripleDictionary? = null
+        private set
+    @Volatile var ngramScorer: NgramScorer? = null
+        private set
+    @Volatile var segmenterTable: MozcSegmenterTable? = null
+        private set
+    @Volatile var zeroQueryDict: ZeroQueryDictionary? = null
+        private set
 
     @Volatile var emojiGallery: List<String> = emptyList()
         private set
@@ -376,6 +388,30 @@ class SumireDictionaryStore(private val context: Context) {
                 )
             }.getOrNull()
         }
+        if (ngramScorer == null) {
+            ngramScorer = runCatching {
+                val ngramBytes = context.assets.open("ngram/system_ngram.dat").use { it.readBytes() }
+                val unigramBytes = context.assets.open("ngram/system_ngram_unigram.dat").use { it.readBytes() }
+                val standaloneBytes = context.assets.open("ngram/system_ngram_standalone_unigram.dat").use { it.readBytes() }
+                GnkjNgramLoader.buildScorer(ngramBytes, unigramBytes, standaloneBytes)
+            }.onFailure { Log.w("SumireDict", "ngram load failed", it) }.getOrNull()
+        }
+        if (segmenterTable == null) {
+            segmenterTable = runCatching {
+                val segBytes = context.assets.open("mozc/segmenter.dat").use { it.readBytes() }
+                val attrBytes = context.assets.open("mozc/node_attribute_by_lid.dat").use { it.readBytes() }
+                MozcSegmenterTable.load(segBytes, attrBytes)
+            }.onFailure { Log.w("SumireDict", "segmenter load failed", it) }.getOrNull()
+        }
+        if (zeroQueryDict == null) {
+            zeroQueryDict = runCatching {
+                val genStr = context.assets.open("mozc/zero_query/zero_query_string.data").use { it.readBytes() }
+                val genTok = context.assets.open("mozc/zero_query/zero_query_token.data").use { it.readBytes() }
+                val numStr = context.assets.open("mozc/zero_query/zero_query_number_string.data").use { it.readBytes() }
+                val numTok = context.assets.open("mozc/zero_query/zero_query_number_token.data").use { it.readBytes() }
+                ZeroQueryDictionary.load(genStr, genTok, numStr, numTok)
+            }.onFailure { Log.w("SumireDict", "zero_query load failed", it) }.getOrNull()
+        }
     }
 
     suspend fun loadSystemDictionary() = withContext(Dispatchers.IO) {
@@ -404,16 +440,28 @@ class SumireDictionaryStore(private val context: Context) {
     }
 
     suspend fun loadEnglishDictionary() = withContext(Dispatchers.IO) {
-        if (englishDict != null) return@withContext
-        englishDict = runCatching {
-            openZipEntry("english/reading.dat.zip").use { y ->
-                context.assets.open("english/word.dat").use { t ->
-                    openZipEntry("english/token.dat.zip").use { k ->
-                        LoudsTripleDictionary.loadFromStreams(y, t, k)
+        if (englishDict == null) {
+            englishDict = runCatching {
+                openZipEntry("english/reading.dat.zip").use { y ->
+                    context.assets.open("english/word.dat").use { t ->
+                        openZipEntry("english/token.dat.zip").use { k ->
+                            LoudsTripleDictionary.loadFromStreams(y, t, k)
+                        }
                     }
                 }
-            }
-        }.onFailure { Log.w("SumireDict", "english dict load failed", it) }.getOrNull()
+            }.onFailure { Log.w("SumireDict", "english dict load failed", it) }.getOrNull()
+        }
+        if (englishReadingDict == null) {
+            englishReadingDict = runCatching {
+                openZipEntry("english_reading/yomi.dat.zip").use { y ->
+                    openZipEntry("english_reading/tango.dat.zip").use { t ->
+                        openZipEntry("english_reading/token.dat.zip").use { k ->
+                            LoudsTripleDictionary.loadFromStreams(y, t, k)
+                        }
+                    }
+                }
+            }.onFailure { Log.w("SumireDict", "english_reading dict load failed", it) }.getOrNull()
+        }
     }
 
     private fun openZipEntry(assetPath: String): InputStream {
