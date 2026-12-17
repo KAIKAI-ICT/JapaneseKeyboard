@@ -139,4 +139,142 @@ class CandidateDisplaySpecTest {
             )
         )
     }
+
+    @Test
+    fun rightFlingTailJumpHonorsVelocityAndStartPosition() {
+        assertFalse(
+            CandidateDisplaySpec.shouldJumpToTailOnRightFling(
+                velocityX = 200f,
+                minVelocityPx = 320f,
+                isAtStart = true,
+                candidateCount = 8,
+                alreadyTriggered = false
+            )
+        )
+        assertFalse(
+            CandidateDisplaySpec.shouldJumpToTailOnRightFling(
+                velocityX = 500f,
+                minVelocityPx = 320f,
+                isAtStart = false,
+                candidateCount = 8,
+                alreadyTriggered = false
+            )
+        )
+        assertFalse(
+            CandidateDisplaySpec.shouldJumpToTailOnRightFling(
+                velocityX = 500f,
+                minVelocityPx = 320f,
+                isAtStart = true,
+                candidateCount = 1,
+                alreadyTriggered = false
+            )
+        )
+        assertTrue(
+            CandidateDisplaySpec.shouldJumpToTailOnRightFling(
+                velocityX = 360f,
+                minVelocityPx = 320f,
+                isAtStart = true,
+                candidateCount = 8,
+                alreadyTriggered = false
+            )
+        )
+        assertFalse(
+            CandidateDisplaySpec.shouldJumpToTailOnRightFling(
+                velocityX = 500f,
+                minVelocityPx = 320f,
+                isAtStart = true,
+                candidateCount = 8,
+                alreadyTriggered = true
+            )
+        )
+    }
+
+    @Test
+    fun leftSwipeHeadJumpHonorsEndPositionAndThreshold() {
+        assertFalse(
+            CandidateDisplaySpec.shouldJumpToHeadOnLeftSwipe(
+                unconsumedLeftPx = -18f,
+                thresholdPx = 24f,
+                isAtEnd = true,
+                candidateCount = 10,
+                alreadyTriggered = false
+            )
+        )
+        assertFalse(
+            CandidateDisplaySpec.shouldJumpToHeadOnLeftSwipe(
+                unconsumedLeftPx = -40f,
+                thresholdPx = 24f,
+                isAtEnd = false,
+                candidateCount = 10,
+                alreadyTriggered = false
+            )
+        )
+        assertFalse(
+            CandidateDisplaySpec.shouldJumpToHeadOnLeftSwipe(
+                unconsumedLeftPx = -40f,
+                thresholdPx = 24f,
+                isAtEnd = true,
+                candidateCount = 1,
+                alreadyTriggered = false
+            )
+        )
+        assertTrue(
+            CandidateDisplaySpec.shouldJumpToHeadOnLeftSwipe(
+                unconsumedLeftPx = -26f,
+                thresholdPx = 24f,
+                isAtEnd = true,
+                candidateCount = 8,
+                alreadyTriggered = false
+            )
+        )
+        assertFalse(
+            CandidateDisplaySpec.shouldJumpToHeadOnLeftSwipe(
+                unconsumedLeftPx = -26f,
+                thresholdPx = 24f,
+                isAtEnd = true,
+                candidateCount = 8,
+                alreadyTriggered = true
+            )
+        )
+    }
+
+    @Test
+    fun leftFlingHeadJumpHonorsVelocityAndEndPosition() {
+        assertFalse(
+            CandidateDisplaySpec.shouldJumpToHeadOnLeftFling(
+                velocityX = -200f,
+                minVelocityPx = 320f,
+                isAtEnd = true,
+                candidateCount = 8,
+                alreadyTriggered = false
+            )
+        )
+        assertFalse(
+            CandidateDisplaySpec.shouldJumpToHeadOnLeftFling(
+                velocityX = -500f,
+                minVelocityPx = 320f,
+                isAtEnd = false,
+                candidateCount = 8,
+                alreadyTriggered = false
+            )
+        )
+        assertTrue(
+            CandidateDisplaySpec.shouldJumpToHeadOnLeftFling(
+                velocityX = -360f,
+                minVelocityPx = 320f,
+                isAtEnd = true,
+                candidateCount = 8,
+                alreadyTriggered = false
+            )
+        )
+        assertFalse(
+            CandidateDisplaySpec.shouldJumpToHeadOnLeftFling(
+                velocityX = -500f,
+                minVelocityPx = 320f,
+                isAtEnd = true,
+                candidateCount = 8,
+                alreadyTriggered = true
+            )
+        )
+    }
 }
