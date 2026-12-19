@@ -337,9 +337,14 @@ private fun UserTemplatesTab(viewModel: SumireViewModel) {
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) {
             scope.launch {
-                val json = viewModel.repository.exportTemplatesJson()
-                context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) }
-                Toast.makeText(context, "定型文をエクスポートしました", Toast.LENGTH_SHORT).show()
+                val report = viewModel.repository.exportTemplatesWithReport(includeSensitive = false)
+                context.contentResolver.openOutputStream(uri)?.use { it.write(report.json.toByteArray()) }
+                val message = if (report.excludedSensitiveCount > 0) {
+                    "定型文をエクスポートしました（パスワード等 ${report.excludedSensitiveCount}件は保護のため除外）"
+                } else {
+                    "定型文をエクスポートしました"
+                }
+                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
             }
         }
     }

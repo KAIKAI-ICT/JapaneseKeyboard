@@ -16,8 +16,12 @@ import com.kazumaproject.markdownhelperkeyboard.data.db.SumireDatabase
 import com.kazumaproject.markdownhelperkeyboard.data.db.UserDictionaryEntity
 import com.kazumaproject.markdownhelperkeyboard.data.db.UserTemplateEntity
 import androidx.room.withTransaction
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.privacy.SensitiveTemplateCipherCodec
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.snippet.QuickSnippetSpec
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.SumirePreferences
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.SumireSettings
+import com.kazumaproject.markdownhelperkeyboard.data.security.AndroidKeystoreTemplateCipher
+import com.kazumaproject.markdownhelperkeyboard.data.security.TemplateContentCipher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -55,15 +59,22 @@ data class UserDictionaryImportReport(
     val formatLabel: String
 )
 
+data class ExportWithExclusionReport(
+    val json: String,
+    val excludedSensitiveCount: Int
+)
+
 class SumireRepository(
     context: Context,
     private val db: SumireDatabase = SumireDatabase.getInstance(context),
-    val fileStore: ClipboardFileStore = ClipboardFileStore(context)
+    val fileStore: ClipboardFileStore = ClipboardFileStore(context),
+    private val templateCipher: TemplateContentCipher = AndroidKeystoreTemplateCipher()
 ) {
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
 
     val userDictionaryFlow: Flow<List<UserDictionaryEntity>> = db.userDictionaryDao().observeAll()
     val userTemplatesFlow: Flow<List<UserTemplateEntity>> = db.userTemplateDao().observeAll()
+        .map { list -> list.map(::decryptTemplateIfNeeded) }
     val learnedWordsFlow: Flow<List<LearnedWordEntity>> = db.learnedWordDao().observeAll()
     val customKeyboardsFlow: Flow<List<CustomKeyboardEntity>> = db.customKeyboardDao().observeAll()
     val activeCustomKeyboardFlow: Flow<CustomKeyboardEntity?> = db.customKeyboardDao().observeActive()
@@ -154,11 +165,41 @@ class SumireRepository(
     }
 
     // --- Snippets / User Templates ---
+    private fun encryptTemplateContentIfSensitive(reading: String, label: String, content: String): String {
+        return if (QuickSnippetSpec.isSensitiveSnippet(label, reading)) {
+            templateCipher.encryptIfNeeded(content)
+        } else {
+            content
+        }
+    }
+
+    private fun decryptTemplateIfNeeded(entity: UserTemplateEntity): UserTemplateEntity {
+        val decrypted = templateCipher.decryptIfNeeded(entity.content)
+        return if (decrypted == entity.content) entity else entity.copy(content = decrypted)
+    }
+
+    suspend fun migratePlaintextSensitiveTemplates() = withContext(Dispatchers.IO) {
+        val all = db.userTemplateDao().getAll()
+        all.forEach { entity ->
+            if (QuickSnippetSpec.isSensitiveSnippet(entity.label, entity.reading) &&
+                !SensitiveTemplateCipherCodec.isEncrypted(entity.content) &&
+                entity.content.isNotEmpty()
+            ) {
+                val encrypted = templateCipher.encryptIfNeeded(entity.content)
+                if (encrypted != entity.content) {
+                    db.userTemplateDao().update(entity.copy(content = encrypted))
+                }
+            }
+        }
+    }
+
     suspend fun addTemplate(reading: String, content: String, label: String) {
         val trimmedReading = reading.trim()
+        val trimmedLabel = label.trim()
         if (trimmedReading.isEmpty() || content.isEmpty()) return
+        val storedContent = encryptTemplateContentIfSensitive(trimmedReading, trimmedLabel, content)
         db.userTemplateDao().insert(
-            UserTemplateEntity(reading = trimmedReading, content = content, label = label.trim())
+            UserTemplateEntity(reading = trimmedReading, content = storedContent, label = trimmedLabel)
         )
     }
 
@@ -170,27 +211,49 @@ class SumireRepository(
 
     suspend fun markTemplateUsedByContent(reading: String, content: String) {
         if (reading.isBlank() || content.isEmpty()) return
-        db.userTemplateDao().markUsedByContent(reading.trim(), content, System.currentTimeMillis())
+        val trimmedReading = reading.trim()
+        val now = System.currentTimeMillis()
+        val matches = db.userTemplateDao().findExact(trimmedReading)
+            .filter { decryptTemplateIfNeeded(it).content == content }
+        if (matches.isNotEmpty()) {
+            matches.forEach { db.userTemplateDao().markUsed(it.id, now) }
+        } else {
+            db.userTemplateDao().markUsedByContent(trimmedReading, content, now)
+        }
     }
 
     suspend fun findTemplatesExact(reading: String): List<UserTemplateEntity> =
-        if (reading.isBlank()) emptyList() else db.userTemplateDao().findExact(reading)
+        if (reading.isBlank()) emptyList()
+        else db.userTemplateDao().findExact(reading).map(::decryptTemplateIfNeeded)
 
-    suspend fun exportTemplatesJson(): String = withContext(Dispatchers.IO) {
-        val items = db.userTemplateDao().getAll().map {
-            UserTemplateBackupItem(it.reading, it.content, it.label, it.lastUsedAt)
+    suspend fun exportTemplatesWithReport(includeSensitive: Boolean = false): ExportWithExclusionReport =
+        withContext(Dispatchers.IO) {
+            var excluded = 0
+            val items = db.userTemplateDao().getAll().mapNotNull { entity ->
+                val sensitive = QuickSnippetSpec.isSensitiveSnippet(entity.label, entity.reading)
+                if (!SensitiveTemplateCipherCodec.shouldIncludeInPlaintextExport(sensitive, includeSensitive)) {
+                    excluded++
+                    return@mapNotNull null
+                }
+                val decrypted = decryptTemplateIfNeeded(entity)
+                UserTemplateBackupItem(decrypted.reading, decrypted.content, decrypted.label, decrypted.lastUsedAt)
+            }
+            ExportWithExclusionReport(json = json.encodeToString(items), excludedSensitiveCount = excluded)
         }
-        json.encodeToString(items)
-    }
+
+    suspend fun exportTemplatesJson(includeSensitive: Boolean = false): String =
+        exportTemplatesWithReport(includeSensitive).json
 
     suspend fun importTemplatesJson(raw: String): Int = withContext(Dispatchers.IO) {
         val items = json.decodeFromString<List<UserTemplateBackupItem>>(raw)
         val entities = items.filter { it.reading.isNotBlank() && it.content.isNotEmpty() }
             .map {
+                val trimmedReading = it.reading.trim()
+                val trimmedLabel = it.label.trim()
                 UserTemplateEntity(
-                    reading = it.reading.trim(),
-                    content = it.content,
-                    label = it.label,
+                    reading = trimmedReading,
+                    content = encryptTemplateContentIfSensitive(trimmedReading, trimmedLabel, it.content),
+                    label = trimmedLabel,
                     lastUsedAt = it.lastUsedAt
                 )
             }
@@ -448,12 +511,22 @@ class SumireRepository(
     }
 
     // --- Full App Backup & Restore ---
-    suspend fun exportFullBackupJson(settings: SumireSettings): String = withContext(Dispatchers.IO) {
+    suspend fun exportFullBackupWithReport(
+        settings: SumireSettings,
+        includeSensitiveTemplates: Boolean = false
+    ): ExportWithExclusionReport = withContext(Dispatchers.IO) {
         val userDict = db.userDictionaryDao().getAll().map {
             UserDictionaryBackupItem(it.reading, it.word, it.pos)
         }
-        val templates = db.userTemplateDao().getAll().map {
-            UserTemplateBackupItem(it.reading, it.content, it.label, it.lastUsedAt)
+        var excludedSensitive = 0
+        val templates = db.userTemplateDao().getAll().mapNotNull { entity ->
+            val sensitive = QuickSnippetSpec.isSensitiveSnippet(entity.label, entity.reading)
+            if (!SensitiveTemplateCipherCodec.shouldIncludeInPlaintextExport(sensitive, includeSensitiveTemplates)) {
+                excludedSensitive++
+                return@mapNotNull null
+            }
+            val decrypted = decryptTemplateIfNeeded(entity)
+            UserTemplateBackupItem(decrypted.reading, decrypted.content, decrypted.label, decrypted.lastUsedAt)
         }
         val learnedWords = db.learnedWordDao().getAll().map {
             LearnedWordBackupItem(
@@ -499,8 +572,16 @@ class SumireRepository(
             customKeyboards = customKeyboards,
             settingsSnapshot = SumireFullBackupCodec.settingsToSnapshot(settings)
         )
-        SumireFullBackupCodec.encode(bundle)
+        ExportWithExclusionReport(
+            json = SumireFullBackupCodec.encode(bundle),
+            excludedSensitiveCount = excludedSensitive
+        )
     }
+
+    suspend fun exportFullBackupJson(
+        settings: SumireSettings,
+        includeSensitiveTemplates: Boolean = false
+    ): String = exportFullBackupWithReport(settings, includeSensitiveTemplates).json
 
     suspend fun importFullBackupJson(
         raw: String,
@@ -544,15 +625,19 @@ class SumireRepository(
             userWordsImported = dictEntities.size
 
             val existingTemplateKeys = if (overwriteExisting) emptySet()
-            else db.userTemplateDao().getAll().map { it.reading to it.content }.toHashSet()
+            else db.userTemplateDao().getAll().map {
+                it.reading to decryptTemplateIfNeeded(it).content
+            }.toHashSet()
             val templateEntities = bundle.userTemplates
                 .filter { it.reading.isNotBlank() && it.content.isNotEmpty() }
                 .filter { (it.reading.trim() to it.content) !in existingTemplateKeys }
                 .map {
+                    val trimmedReading = it.reading.trim()
+                    val trimmedLabel = it.label.trim()
                     UserTemplateEntity(
-                        reading = it.reading.trim(),
-                        content = it.content,
-                        label = it.label.trim(),
+                        reading = trimmedReading,
+                        content = encryptTemplateContentIfSensitive(trimmedReading, trimmedLabel, it.content),
+                        label = trimmedLabel,
                         lastUsedAt = it.lastUsedAt
                     )
                 }

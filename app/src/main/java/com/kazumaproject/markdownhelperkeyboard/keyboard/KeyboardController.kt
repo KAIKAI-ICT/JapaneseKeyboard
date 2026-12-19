@@ -28,6 +28,8 @@ import com.kazumaproject.markdownhelperkeyboard.custom_extensions.numpad.NumberP
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.numpad.NumberPadFlickDirection
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.numpad.NumberPadKeySpec
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.position.OneHandedMode
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.privacy.InputPrivacyPolicy
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.privacy.InputPrivacyState
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.qwerty.EnglishAssistPolicy
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.qwerty.QwertyAbcOffRomajiBehavior
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.qwerty.QwertyLayoutSpec
@@ -126,6 +128,8 @@ data class KeyboardUiState(
     val undoCommitPreview: String = "",
     val nextWordSuggestions: List<String> = emptyList(),
     val isEditSelectionMode: Boolean = false,
+    val isIncognitoInput: Boolean = false,
+    val isPasswordField: Boolean = false,
     val isSystemDictReady: Boolean = false
 ) {
     val fullComposingDisplay: String get() = composingReading + pendingRomaji
@@ -159,6 +163,7 @@ class KeyboardController(
     private val commitUndoCoordinator = CommitUndoCoordinator()
 
     private var currentSettings = SumireSettings()
+    private var currentPrivacyState = InputPrivacyState()
     private var convertJob: Job? = null
     private var nextWordJob: Job? = null
     private var target: ImeTarget? = null
@@ -356,7 +361,18 @@ class KeyboardController(
         setNumberPadActive(!_state.value.isNumberPadActive)
     }
 
-    fun applyEditorInputType(inputType: Int, restarting: Boolean = false) {
+    fun applyEditorInputType(
+        inputType: Int,
+        restarting: Boolean = false,
+        imeOptions: Int = 0
+    ) {
+        val privacy = InputPrivacyPolicy.evaluate(inputType = inputType, imeOptions = imeOptions)
+        currentPrivacyState = privacy
+        if (privacy.isPrivateInput) {
+            previousWordForBigram = ""
+            clearNextWordSuggestions()
+            clearUndo()
+        }
         val next = numberPadCoordinator.applyEditorInputType(
             inputType = inputType,
             restarting = restarting,
@@ -367,7 +383,9 @@ class KeyboardController(
             it.copy(
                 isNumberPadActive = next.isNumberPadActive,
                 isSymbolDrawerOpen = if (next.isNumberPadActive) false else it.isSymbolDrawerOpen,
-                isCandidateExpanded = if (next.isNumberPadActive) false else it.isCandidateExpanded
+                isCandidateExpanded = if (next.isNumberPadActive) false else it.isCandidateExpanded,
+                isIncognitoInput = privacy.isPrivateInput,
+                isPasswordField = privacy.isPasswordField
             )
         }
     }
@@ -487,12 +505,16 @@ class KeyboardController(
         if (word.isEmpty()) return
         clearUndo()
         val prev = previousWordForBigram
-        if (currentSettings.enableLearning && prev.isNotEmpty()) {
+        if (currentSettings.enableLearning && currentPrivacyState.allowLearning && prev.isNotEmpty()) {
             scope.launch {
                 repository.recordBigram(prev, word)
             }
         }
-        previousWordForBigram = word
+        if (currentPrivacyState.allowNextWordPrediction) {
+            previousWordForBigram = word
+        } else {
+            previousWordForBigram = ""
+        }
         currentTarget()?.commitText(word)
         _state.update { it.copy(lastCommittedText = word) }
         refreshNextWordSuggestions(word)
@@ -500,13 +522,16 @@ class KeyboardController(
 
     private fun refreshNextWordSuggestions(previousWord: String) {
         nextWordJob?.cancel()
-        if (!currentSettings.nextWordPredictionEnabled || previousWord.isBlank()) {
+        if (!currentSettings.nextWordPredictionEnabled ||
+            !currentPrivacyState.allowNextWordPrediction ||
+            previousWord.isBlank()
+        ) {
             _state.update { it.copy(nextWordSuggestions = emptyList()) }
             return
         }
         nextWordJob = scope.launch {
             val suggestions = engine.predictNextWords(previousWord, currentSettings)
-            if (_state.value.fullComposingDisplay.isEmpty()) {
+            if (_state.value.fullComposingDisplay.isEmpty() && currentPrivacyState.allowNextWordPrediction) {
                 _state.update { it.copy(nextWordSuggestions = suggestions) }
             }
         }
@@ -1075,7 +1100,10 @@ class KeyboardController(
         }
         val lastText = if (appendSpace) space else commit
         val rawForUndo = if (cur.mode == KeyboardInputMode.QWERTY_ROMAJI) cur.rawRomajiInput else ""
-        if (!appendSpace && remainingReading.isEmpty() && pending.isEmpty() && learnedReading.isNotEmpty() && commit.isNotEmpty()) {
+        if (currentPrivacyState.allowCommitUndoBuffer &&
+            !appendSpace && remainingReading.isEmpty() && pending.isEmpty() &&
+            learnedReading.isNotEmpty() && commit.isNotEmpty()
+        ) {
             commitUndoCoordinator.recordCommit(
                 reading = learnedReading,
                 committedText = commit,
@@ -1121,7 +1149,11 @@ class KeyboardController(
                 }
             }
         }
-        if (currentSettings.enableLearning && learnedReading.isNotEmpty() && commit.isNotEmpty()) {
+        if (currentSettings.enableLearning &&
+            currentPrivacyState.allowLearning &&
+            learnedReading.isNotEmpty() &&
+            commit.isNotEmpty()
+        ) {
             val prevWord = previousWordForBigram
             scope.launch {
                 repository.recordLearnedSelection(learnedReading, commit)
@@ -1130,13 +1162,16 @@ class KeyboardController(
                 }
             }
         }
-        if (commit.isNotEmpty()) {
+        if (commit.isNotEmpty() && currentPrivacyState.allowNextWordPrediction) {
             previousWordForBigram = commit
             if (remainingReading.isEmpty() && pending.isEmpty() && !appendSpace) {
                 refreshNextWordSuggestions(commit)
             } else {
                 clearNextWordSuggestions()
             }
+        } else {
+            previousWordForBigram = ""
+            clearNextWordSuggestions()
         }
     }
 

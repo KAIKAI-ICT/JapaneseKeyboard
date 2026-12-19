@@ -1,71 +1,62 @@
-# Security Policy
+# セキュリティポリシー / プライバシーポリシー (Sumire / スミレ)
 
-## Supported Versions
-
-We currently support the latest version of the スミレ - 完全オフラインの日本語キーボードアプリ to ensure users have access to the most secure version.
-
-| Version  | Supported          |
-| -------- | ------------------ |
-| Latest   | :white_check_mark:  |
-| Older    | :x:                |
-
-## Reporting a Vulnerability
-
-If you discover a security vulnerability, please report it by sending an email to [4g.software.dev@gmail.com](mailto:4g.software.dev@gmail.com) with details about the issue, steps to reproduce, and potential risks. We aim to respond within 7 business days.
-
-## Security Fixes
-
-For critical vulnerabilities:
-1. We will investigate and validate the issue.
-2. A patch will be prepared and released.
-3. Details about the fix will be shared in release notes.
+Sumire（スミレ）は、ネットワーク権限を持たない**完全オフライン動作の日本語 IME**です。入力内容・変換履歴・辞書・クリップボード履歴・定型文を外部サーバーへ送信することはありません。
 
 ---
 
-# Privacy Policy
+## サポート対象バージョン
 
-Kazuma Naka built the スミレ - 完全オフラインの日本語キーボードアプリ as a free app. This service is provided by Kazuma Naka and is intended for use as is. By using this app, you agree to the collection and use of information as described in this Privacy Policy.
+最新のリリース / ビルドを対象にセキュリティ修正を行います。
 
-## Information Collection and Use
+| Version | Supported |
+| --- | --- |
+| Latest (`0.2.x`) | ✅ |
+| Older | ❌ |
 
-The app may require certain personally identifiable information for a better user experience. This information is stored on your device and is not collected by Kazuma Naka.
+---
 
-### Third-Party Services
+## プライバシー・セキュリティ設計
 
-The app uses third-party services, such as [Google Play Services](https://www.google.com/policies/privacy/), which may collect data to identify you.
+1. **ネットワーク権限ゼロ**
+   - `app/src/main/AndroidManifest.xml` で宣言している権限は `android.permission.VIBRATE` のみです。
+   - `INTERNET` 権限を持たず、Google Play Services 等のサードパーティ解析・広告・クラッシュ送信 SDK は一切含みません。
+   - Cookie の使用や外部へのログ送信も行いません。
 
-## Log Data
+2. **端末バックアップ・移行からの除外**
+   - `android:allowBackup="false"` を設定しています。
+   - `res/xml/data_extraction_rules.xml` により、`cloud-backup` および `device-transfer` の双方からデータベース（Room）とクリップボード履歴ファイル（`clipboard_history/`）を除外しています。
 
-In case of errors, data such as your device IP address, device name, operating system, and app usage may be collected through third-party products.
+3. **安全側の初期設定と入力保護**
+   - クリップボード履歴の自動保存は初期値 **OFF（オプトイン）** です。
+   - `EXTRA_IS_SENSITIVE` フラグ付きのクリップボード項目は取り込み対象から除外します。
+   - パスワード入力欄（`TYPE_TEXT_VARIATION_PASSWORD` / `VISIBLE_PASSWORD` / `WEB_PASSWORD` / `TYPE_NUMBER_VARIATION_PASSWORD`）および `EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING` が指定された入力欄では、以下を自動的に一時停止します。
+     - 変換学習・バイグラム学習・次単語予測
+     - Undo 用直前確定バッファ保持
+     - クリップボード自動取り込み
+     - ツールバーに `保護`（パスワード欄）または `非学習`（シークレット入力欄）バッジを表示します。
 
-## Cookies
+4. **機密定型文の保存・書き出し保護**
+   - パスワード・PIN 等の機密カテゴリ定型文は、端末内 **Android Keystore（AES-256-GCM / ランダム IV / 認証タグ 128bit）** で暗号化して Room に保存します（既存の平文レコードも起動時に暗号化移行されます）。
+   - 定型文単体およびフルバックアップの平文 JSON エクスポート時は、機密カテゴリ定型文を自動的に除外し、除外件数をユーザーへ通知します。
 
-While the app does not explicitly use cookies, third-party services may use cookies to collect information. You can accept or refuse these cookies.
+5. **完全オフラインのデータ管理**
+   - 変換・予測・学習・ユーザー辞書・カスタム配列・クリップボード履歴・定型文はすべて端末内で完結します。
+   - アプリのストレージ消去またはアンインストールで、端末内データを完全に削除できます。
 
-## Service Providers
+---
 
-We may employ third-party companies for the following:
-- Facilitating the service.
-- Analyzing how the service is used.
+## 脆弱性の報告
 
-These third parties may have access to your information, but they are required not to disclose or use it for any other purpose.
+セキュリティ上の問題を発見した場合は、公開 Issue に再現手順や秘密情報を含めず、リポジトリのプライベートなセキュリティ報告（GitHub Security Advisories 等）またはメンテナーへの非公開連絡手段でご報告ください。
 
-## Security
+---
 
-We strive to protect your information using commercially acceptable means. However, no method of transmission or storage is 100% secure.
+## 上流プロジェクトとの関係
 
-## Links to Other Sites
+Sumire は [KazumaProject/JapaneseKeyboard](https://github.com/KazumaProject/JapaneseKeyboard) を出発点に、単一モジュール `:app`・Jetpack Compose・純粋 Kotlin 変換エンジンへ再構築した派生プロジェクトです。同梱辞書・オープンソースライセンスの詳細は [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) を参照してください。
 
-The app may contain links to external sites, which are not operated by Kazuma Naka. We recommend reviewing the privacy policies of those websites as we have no control over their practices.
+---
 
-## Children’s Privacy
+## English Summary
 
-The app does not knowingly collect personal information from children under 13. If you believe your child has provided us with personal data, please contact us to have it removed.
-
-## Changes to This Privacy Policy
-
-We may update this policy from time to time, with changes posted on this page. The policy is effective as of 2023-04-09.
-
-## Contact Us
-
-For questions or suggestions, contact us at [4g.software.dev@gmail.com](mailto:4g.software.dev@gmail.com).
+Sumire is a fully offline Japanese IME for Android. It declares only `android.permission.VIBRATE` (no `INTERNET` permission), bundles no analytics, ads, or Google Play Services SDKs, sets `allowBackup="false"`, excludes databases and clipboard history from both cloud backups and device-to-device transfers, keeps automatic clipboard capture **off by default**, pauses learning/prediction/undo buffering/clipboard capture on password fields and `IME_FLAG_NO_PERSONALIZED_LEARNING` editors, encrypts sensitive templates at rest using Android Keystore AES-256-GCM, and automatically excludes sensitive templates from plaintext JSON exports.

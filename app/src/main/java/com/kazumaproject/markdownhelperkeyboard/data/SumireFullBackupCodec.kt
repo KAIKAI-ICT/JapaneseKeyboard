@@ -96,7 +96,7 @@ data class SumireSettingsBackupSnapshot(
     val spaceSwipeCursorEnabled: Boolean = true,
     val spaceSwipeStepDp: Float = 14f,
     val showVoiceInputButton: Boolean = true,
-    val autoClipboardCaptureEnabled: Boolean = true,
+    val autoClipboardCaptureEnabled: Boolean = false,
     val showFormulaCandidates: Boolean = true,
     val showCalculationCandidates: Boolean = true,
     val showDateEraCandidates: Boolean = true,
