@@ -73,6 +73,7 @@ data class SumireSettingsBackupSnapshot(
     val englishAutoCapitalize: Boolean = true,
     val englishDoubleSpacePeriod: Boolean = true,
     val keyHeightDp: Float = 52f,
+    val tenKeySideColumnWeight: Float = 0.90f,
     val keyboardBottomOffsetDp: Float = KeyboardPositionSpec.DEFAULT_BOTTOM_OFFSET_DP,
     val keyboardSideMarginDp: Float = KeyboardPositionSpec.DEFAULT_SIDE_MARGIN_DP,
     val keyboardHorizontalAlignment: String = KeyboardHorizontalAlignment.CENTER.name,
@@ -179,6 +180,7 @@ object SumireFullBackupCodec {
             englishAutoCapitalize = settings.englishAutoCapitalize,
             englishDoubleSpacePeriod = settings.englishDoubleSpacePeriod,
             keyHeightDp = settings.keyHeightDp,
+            tenKeySideColumnWeight = settings.tenKeySideColumnWeight,
             keyboardBottomOffsetDp = settings.keyboardBottomOffsetDp,
             keyboardSideMarginDp = settings.keyboardSideMarginDp,
             keyboardHorizontalAlignment = settings.keyboardHorizontalAlignment.name,
@@ -259,6 +261,7 @@ object SumireFullBackupCodec {
             englishAutoCapitalize = snapshot.englishAutoCapitalize,
             englishDoubleSpacePeriod = snapshot.englishDoubleSpacePeriod,
             keyHeightDp = snapshot.keyHeightDp.coerceIn(40f, 68f),
+            tenKeySideColumnWeight = snapshot.tenKeySideColumnWeight.coerceIn(0.65f, 1.30f),
             keyboardBottomOffsetDp = KeyboardPositionSpec.clampBottomOffsetDp(snapshot.keyboardBottomOffsetDp),
             keyboardSideMarginDp = KeyboardPositionSpec.clampSideMarginDp(snapshot.keyboardSideMarginDp),
             keyboardHorizontalAlignment = KeyboardHorizontalAlignment.entries.firstOrNull {

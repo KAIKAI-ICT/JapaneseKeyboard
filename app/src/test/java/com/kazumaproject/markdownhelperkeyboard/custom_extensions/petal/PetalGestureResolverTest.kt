@@ -17,6 +17,26 @@ class PetalGestureResolverTest {
     }
 
     @Test
+    fun digitHintsMatchTenKeyNumbers() {
+        val expected = mapOf(
+            "a" to "1",
+            "ka" to "2",
+            "sa" to "3",
+            "ta" to "4",
+            "na" to "5",
+            "ha" to "6",
+            "ma" to "7",
+            "ya" to "8",
+            "ra" to "9",
+            "wa" to "0",
+            "punct" to ""
+        )
+        for ((id, digit) in expected) {
+            assertEquals("Unexpected digitHint for $id", digit, PetalKeyMaps.findById(id)!!.digitHint)
+        }
+    }
+
+    @Test
     fun fiveUpperPetalDirectionsAndCenterResolveCleanly() {
         val aKey = PetalKeyMaps.findById("a")!!
         val resolver = PetalGestureResolver(centerRadiusPx = 24f)

@@ -30,13 +30,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Gesture
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
@@ -44,6 +50,7 @@ import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -77,6 +84,7 @@ import com.kazumaproject.markdownhelperkeyboard.custom_extensions.mode.InputMode
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.position.KeyboardHorizontalAlignment
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.position.KeyboardPositionSpec
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.position.OneHandedMode
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.privacy.EncryptedBackupCodec
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.qwerty.QwertyAbcOffRomajiBehavior
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.qwerty.QwertyFlickUpMode
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.theme.CustomThemeColorSlot
@@ -88,11 +96,22 @@ import com.kazumaproject.markdownhelperkeyboard.data.prefs.SumireThemePreset
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.TenKeyInputStyle
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.TenKeyLeftKeyAction
 import com.kazumaproject.markdownhelperkeyboard.ui.SumireViewModel
+import com.kazumaproject.markdownhelperkeyboard.ui.components.ExportModeChoiceDialog
+import com.kazumaproject.markdownhelperkeyboard.ui.components.PassphrasePromptDialog
 import com.kazumaproject.markdownhelperkeyboard.ui.theme.KeyboardSkinPalette
 import com.kazumaproject.markdownhelperkeyboard.ui.theme.SumireMonoFont
 import com.kazumaproject.markdownhelperkeyboard.ui.theme.paletteForPreset
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.roundToInt
+
+private enum class SettingsCategory(val label: String) {
+    ALL("すべて"),
+    APPEARANCE("見た目"),
+    INPUT_LAYOUT("入力・サイズ"),
+    CONVERSION("変換・辞書"),
+    PRIVACY_DATA("プライバシー・データ")
+}
 
 @Composable
 fun SettingsScreen(
@@ -106,6 +125,21 @@ fun SettingsScreen(
     var showLicensesDialog by remember { mutableStateOf(false) }
     var editingColorSlot by remember { mutableStateOf<CustomThemeColorSlot?>(null) }
     var pendingRestoreRawJson by remember { mutableStateOf<String?>(null) }
+    var pendingEncryptedRestoreRaw by remember { mutableStateOf<String?>(null) }
+    var showExportChoiceDialog by remember { mutableStateOf(false) }
+    var showEncryptPassphraseDialog by remember { mutableStateOf(false) }
+    var pendingEncryptPassphrase by remember { mutableStateOf<String?>(null) }
+    var selectedCategory by remember { mutableStateOf(SettingsCategory.ALL) }
+    var searchQuery by remember { mutableStateOf("") }
+
+    fun matchesSection(category: SettingsCategory, keywords: String): Boolean {
+        val catMatch = searchQuery.isNotBlank() ||
+            selectedCategory == SettingsCategory.ALL ||
+            selectedCategory == category
+        if (!catMatch) return false
+        val q = searchQuery.trim().lowercase()
+        return q.isEmpty() || keywords.lowercase().contains(q)
+    }
 
     val fullBackupExportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
@@ -127,32 +161,150 @@ fun SettingsScreen(
         }
     }
 
+    val fullBackupEncryptedExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        val pass = pendingEncryptPassphrase
+        pendingEncryptPassphrase = null
+        if (uri != null && !pass.isNullOrEmpty()) {
+            scope.launch {
+                runCatching {
+                    val encrypted = viewModel.repository.exportFullBackupEncrypted(settings, pass)
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(encrypted.toByteArray()) }
+                }.onSuccess {
+                    Toast.makeText(context, "暗号化バックアップ（パスワード含む）を保存しました", Toast.LENGTH_LONG).show()
+                }.onFailure { err ->
+                    Toast.makeText(context, "暗号化保存に失敗しました: ${err.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
     val fullBackupImportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
             scope.launch {
                 val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText().orEmpty()
-                if (raw.isBlank()) {
-                    Toast.makeText(context, "バックアップファイルが空です", Toast.LENGTH_SHORT).show()
-                } else {
-                    pendingRestoreRawJson = raw
+                when {
+                    raw.isBlank() ->
+                        Toast.makeText(context, "バックアップファイルが空です", Toast.LENGTH_SHORT).show()
+                    EncryptedBackupCodec.isEncryptedEnvelope(raw) ->
+                        pendingEncryptedRestoreRaw = raw
+                    else ->
+                        pendingRestoreRawJson = raw
                 }
             }
         }
     }
+
+    val showThemeCard = matchesSection(
+        SettingsCategory.APPEARANCE,
+        "テーマ スキン 色 カラー カスタム プリセット すみれ 黒曜 白紙 桜 コントラスト"
+    )
+    val showDisplayFeedbackCard = matchesSection(
+        SettingsCategory.APPEARANCE,
+        "表示 ガイド フィードバック ポップアップ 十字 振動 ハプティック 効果音 入力音 候補 2段 モードチップ Markdown ツールバー"
+    )
+    val showModeCard = matchesSection(
+        SettingsCategory.INPUT_LAYOUT,
+        "入力モード デフォルト かな ローマ字 ABC 50音 カスタム フリック 花びら トグル 左キー 123 カタカナ 全角 半角 QWERTY 数字行"
+    )
+    val showSizePositionCard = matchesSection(
+        SettingsCategory.INPUT_LAYOUT,
+        "サイズ 高さ 幅 左右列 均等 感度 フリック 削除 長フリック スペース スワイプ 位置 余白 片手 タッチ オフセット 補正"
+    )
+    val showGestureEnglishCard = matchesSection(
+        SettingsCategory.INPUT_LAYOUT,
+        "ジェスチャー 操作 削除キー 左フリック 上フリック 下フリック Undo スペース 音声入力 英語 自動大文字 ピリオド 2連打"
+    )
+    val showConversionCard = matchesSection(
+        SettingsCategory.CONVERSION,
+        "変換 辞書 学習 ライブ変換 次単語 予測 N-gram 文節 誤入力 濁点 スペル補正 数式 TeX 電卓 計算 日付 時刻 元号 かな読み 絵文字 顔文字 ことわざ"
+    )
+    val showPrivacyCard = matchesSection(
+        SettingsCategory.PRIVACY_DATA,
+        "プライバシー 機密 セキュリティ クリップボード 自動保存 パスワード 定型文 マスク 表示 オフライン Keystore"
+    )
+    val showBackupLicenseCard = matchesSection(
+        SettingsCategory.PRIVACY_DATA,
+        "バックアップ 復元 エクスポート インポート 暗号化 パスワード ライセンス オープンソース"
+    )
+    val anyVisible = showThemeCard || showDisplayFeedbackCard || showModeCard ||
+        showSizePositionCard || showGestureEnglishCard || showConversionCard ||
+        showPrivacyCard || showBackupLicenseCard
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("設定とテーマ", style = MaterialTheme.typography.headlineSmall)
+        Text("設定", style = MaterialTheme.typography.headlineSmall)
 
-        // Theme Presets
-        ElevatedCard(
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            placeholder = { Text("設定を検索（例: パスワード, 幅, 花びら）") },
+            singleLine = true,
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+            trailingIcon = {
+                if (searchQuery.isNotEmpty()) {
+                    IconButton(onClick = { searchQuery = "" }) {
+                        Icon(Icons.Default.Close, contentDescription = "検索をクリア")
+                    }
+                }
+            },
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_search_input")
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            SettingsCategory.entries.forEach { category ->
+                FilterChip(
+                    selected = searchQuery.isBlank() && selectedCategory == category,
+                    onClick = {
+                        searchQuery = ""
+                        selectedCategory = category
+                    },
+                    label = { Text(category.label) },
+                    modifier = Modifier.testTag("settings_category_${category.name}")
+                )
+            }
+        }
+
+        if (!anyVisible) {
+            ElevatedCard(
+                colors = CardDefaults.elevatedCardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                ),
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text("該当する設定が見つかりません", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "別のキーワードで検索するか、カテゴリを「すべて」に戻してください。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        // 1. Theme Presets (Appearance)
+        if (showThemeCard) ElevatedCard(
             colors = CardDefaults.elevatedCardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow
             ),
@@ -234,8 +386,83 @@ fun SettingsScreen(
             }
         }
 
-        // Default Mode & Dimensions
-        ElevatedCard(
+        // 2. Display & Feedback (Appearance)
+        if (showDisplayFeedbackCard) ElevatedCard(
+            colors = CardDefaults.elevatedCardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+            ),
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(14.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Default.Visibility, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text("表示ガイド・候補欄・フィードバック", style = MaterialTheme.typography.titleMedium)
+                }
+                Spacer(Modifier.height(6.dp))
+                SettingSwitchRow(
+                    title = "フリック拡大ポップアップ",
+                    subtitle = "入力中の文字をキー上部にプレビュー表示",
+                    checked = settings.showKeyPopup,
+                    testTag = "switch_popup",
+                    onCheckedChange = { viewModel.setBoolSetting("popup", it) }
+                )
+                HorizontalDivider()
+                SettingSwitchRow(
+                    title = "テンキー十字フリックガイド",
+                    subtitle = "12キー・数字キー面の上下左右ヒントと十字フリック拡大ガイドを表示",
+                    checked = settings.showFlickCrossGuide,
+                    testTag = "switch_flick_cross_guide",
+                    onCheckedChange = { viewModel.setBoolSetting("flick_cross_guide", it) }
+                )
+                HorizontalDivider()
+                SettingSwitchRow(
+                    title = "変換候補欄を2段で表示",
+                    subtitle = "候補を2行で並べて表示（下フリックで全画面拡張も利用できます）",
+                    checked = settings.candidateBarTwoRows,
+                    testTag = "switch_candidate_two_rows",
+                    onCheckedChange = { viewModel.setBoolSetting("candidate_two_rows", it) }
+                )
+                HorizontalDivider()
+                SettingSwitchRow(
+                    title = "ツールバーのモード切替チップ表示",
+                    subtitle = "アイドル時のツールバー左端「かな」等モードバッジを表示",
+                    checked = settings.showToolbarModeChip,
+                    testTag = "switch_toolbar_mode_chip",
+                    onCheckedChange = { viewModel.setBoolSetting("toolbar_mode_chip", it) }
+                )
+                HorizontalDivider()
+                SettingSwitchRow(
+                    title = "Markdown クイックツールバー",
+                    subtitle = "見出し・太字・コードブロック・チェックリスト補助",
+                    checked = settings.showMarkdownToolbar,
+                    testTag = "switch_markdown",
+                    onCheckedChange = { viewModel.setBoolSetting("markdown", it) }
+                )
+                HorizontalDivider()
+                SettingSwitchRow(
+                    title = "ハプティック振動",
+                    subtitle = "キータップとフリック時の触覚フィードバック",
+                    checked = settings.hapticFeedback,
+                    testTag = "switch_haptic",
+                    onCheckedChange = { viewModel.setBoolSetting("haptic", it) }
+                )
+                HorizontalDivider()
+                SettingSwitchRow(
+                    title = "キー入力音",
+                    subtitle = "キー押下・削除・空白・改行時のシステム効果音を再生",
+                    checked = settings.soundFeedback,
+                    testTag = "switch_sound",
+                    onCheckedChange = { viewModel.setBoolSetting("sound", it) }
+                )
+            }
+        }
+
+        // 3. Input Mode & Layout Behavior
+        if (showModeCard) ElevatedCard(
             colors = CardDefaults.elevatedCardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow
             ),
@@ -250,8 +477,8 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Default.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Text("入力モードとキーサイズ", style = MaterialTheme.typography.titleMedium)
+                    Icon(Icons.Default.Keyboard, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text("入力モードと配列の挙動", style = MaterialTheme.typography.titleMedium)
                 }
 
                 Text("使用する入力モード（最低1つ有効）", style = MaterialTheme.typography.bodyMedium)
@@ -456,6 +683,53 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
+                HorizontalDivider()
+                SettingSwitchRow(
+                    title = "QWERTY 数字行を表示",
+                    subtitle = "ローマ字・ABC 配列の上部に 1〜0 の数字キー行を常時表示",
+                    checked = settings.showQwertyNumberRow,
+                    testTag = "switch_qwerty_number_row",
+                    onCheckedChange = { viewModel.setBoolSetting("qwerty_number_row", it) }
+                )
+                HorizontalDivider()
+                SettingSwitchRow(
+                    title = "数字キーボードの全角数字出力",
+                    subtitle = "ON で ０〜９ を全角出力（キーボード上の「半角/全角」でも切替可）",
+                    checked = settings.numberPadFullWidthDigits,
+                    testTag = "switch_numpad_fullwidth",
+                    onCheckedChange = { viewModel.setBoolSetting("numpad_fullwidth", it) }
+                )
+                HorizontalDivider()
+                SettingSwitchRow(
+                    title = "かなモードの空白を全角にする",
+                    subtitle = "かな・ローマ字・50音モードの空白キーで全角スペース（　）を入力",
+                    checked = settings.kanaFullWidthSpace,
+                    testTag = "switch_kana_full_width_space",
+                    onCheckedChange = { viewModel.setBoolSetting("kana_full_width_space", it) }
+                )
+            }
+        }
+
+        // 4. Size, Position & Sensitivity
+        if (showSizePositionCard) ElevatedCard(
+            colors = CardDefaults.elevatedCardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+            ),
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Default.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text("サイズ・位置・感度", style = MaterialTheme.typography.titleMedium)
+                }
+
                 Column {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -473,6 +747,47 @@ fun SettingsScreen(
                         onValueChange = { viewModel.setKeyHeight(it) },
                         valueRange = 40f..68f,
                         modifier = Modifier.testTag("key_height_slider")
+                    )
+                }
+
+                Column {
+                    val isDefaultSideWeight = abs(settings.tenKeySideColumnWeight - 0.90f) < 0.005f
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("左右列のボタン幅（均等）", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                text = "左列（123・記・絵等）と右列（削除・改行等）を同じ幅で調整",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (!isDefaultSideWeight) {
+                            TextButton(
+                                onClick = { viewModel.setTenKeySideColumnWeight(0.90f) },
+                                modifier = Modifier.testTag("reset_side_column_weight_button")
+                            ) {
+                                Text("標準")
+                            }
+                        }
+                        Text(
+                            text = String.format("%.2fx", settings.tenKeySideColumnWeight),
+                            fontFamily = SumireMonoFont,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Slider(
+                        value = settings.tenKeySideColumnWeight,
+                        onValueChange = {
+                            val stepped = (it * 20f).roundToInt() / 20f
+                            viewModel.setTenKeySideColumnWeight(stepped)
+                        },
+                        valueRange = 0.65f..1.30f,
+                        steps = 12,
+                        modifier = Modifier.testTag("tenkey_side_column_weight_slider")
                     )
                 }
 
@@ -768,8 +1083,8 @@ fun SettingsScreen(
             }
         }
 
-        // Conversion & Feedback Toggles
-        ElevatedCard(
+        // 5. Gestures & English Typing
+        if (showGestureEnglishCard) ElevatedCard(
             colors = CardDefaults.elevatedCardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow
             ),
@@ -777,47 +1092,28 @@ fun SettingsScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(14.dp)) {
-                Text("変換エンジン・フィードバック設定", style = MaterialTheme.typography.titleMedium)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Default.Gesture, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text("操作・ジェスチャ・英語入力", style = MaterialTheme.typography.titleMedium)
+                }
                 Spacer(Modifier.height(6.dp))
-
                 SettingSwitchRow(
-                    title = "フリック拡大ポップアップ",
-                    subtitle = "入力中の文字をキー上部にプレビュー表示",
-                    checked = settings.showKeyPopup,
-                    testTag = "switch_popup",
-                    onCheckedChange = { viewModel.setBoolSetting("popup", it) }
+                    title = "スペースキー横スワイプでカーソル移動",
+                    subtitle = "変換前・待機中にスペースキーを左右へスワイプして文字カーソルを連続移動",
+                    checked = settings.spaceSwipeCursorEnabled,
+                    testTag = "switch_space_swipe_cursor",
+                    onCheckedChange = { viewModel.setBoolSetting("space_swipe_cursor", it) }
                 )
                 HorizontalDivider()
                 SettingSwitchRow(
-                    title = "テンキー十字フリックガイド",
-                    subtitle = "12キー・数字キー面の上下左右ヒントと十字フリック拡大ガイドを表示",
-                    checked = settings.showFlickCrossGuide,
-                    testTag = "switch_flick_cross_guide",
-                    onCheckedChange = { viewModel.setBoolSetting("flick_cross_guide", it) }
-                )
-                HorizontalDivider()
-                SettingSwitchRow(
-                    title = "ハプティック振動",
-                    subtitle = "キータップとフリック時の触覚フィードバック",
-                    checked = settings.hapticFeedback,
-                    testTag = "switch_haptic",
-                    onCheckedChange = { viewModel.setBoolSetting("haptic", it) }
-                )
-                HorizontalDivider()
-                SettingSwitchRow(
-                    title = "キー入力音",
-                    subtitle = "キー押下・削除・空白・改行時のシステム効果音を再生",
-                    checked = settings.soundFeedback,
-                    testTag = "switch_sound",
-                    onCheckedChange = { viewModel.setBoolSetting("sound", it) }
-                )
-                HorizontalDivider()
-                SettingSwitchRow(
-                    title = "ライブ変換",
-                    subtitle = "文字入力中に最有力候補をリアルタイム変換表示（Enter で確定、変換キーで次候補）",
-                    checked = settings.liveConversionEnabled,
-                    testTag = "switch_live_conversion",
-                    onCheckedChange = { viewModel.setBoolSetting("live_conversion", it) }
+                    title = "ツールバーに音声入力切替ボタンを表示",
+                    subtitle = "マイクアイコンの1タップで端末の音声入力 IME サブタイプへ切替",
+                    checked = settings.showVoiceInputButton,
+                    testTag = "switch_show_voice_input",
+                    onCheckedChange = { viewModel.setBoolSetting("show_voice_input", it) }
                 )
                 HorizontalDivider()
                 SettingSwitchRow(
@@ -842,6 +1138,89 @@ fun SettingsScreen(
                     checked = settings.deleteKeyFlickDown,
                     testTag = "switch_delete_down",
                     onCheckedChange = { viewModel.setBoolSetting("delete_down", it) }
+                )
+                HorizontalDivider()
+                SettingSwitchRow(
+                    title = "英語入力の自動大文字化",
+                    subtitle = "ABC 配列で入力先頭や文末ピリオド後に自動で次の英字を大文字にします",
+                    checked = settings.englishAutoCapitalize,
+                    testTag = "switch_english_auto_cap",
+                    onCheckedChange = { viewModel.setBoolSetting("english_auto_cap", it) }
+                )
+                HorizontalDivider()
+                SettingSwitchRow(
+                    title = "英語スペース2連打で「. 」",
+                    subtitle = "ABC 配列で英単語直後に空白を2回続けて押すとピリオド＋空白に変換",
+                    checked = settings.englishDoubleSpacePeriod,
+                    testTag = "switch_english_double_space",
+                    onCheckedChange = { viewModel.setBoolSetting("english_double_space", it) }
+                )
+            }
+        }
+
+        // 6. Conversion Engine & Learning
+        if (showConversionCard) ElevatedCard(
+            colors = CardDefaults.elevatedCardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+            ),
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(14.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Default.Psychology, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text("変換エンジン・学習・候補生成", style = MaterialTheme.typography.titleMedium)
+                }
+                Spacer(Modifier.height(6.dp))
+                SettingSwitchRow(
+                    title = "ライブ変換",
+                    subtitle = "文字入力中に最有力候補をリアルタイム変換表示（Enter で確定、変換キーで次候補）",
+                    checked = settings.liveConversionEnabled,
+                    testTag = "switch_live_conversion",
+                    onCheckedChange = { viewModel.setBoolSetting("live_conversion", it) }
+                )
+                HorizontalDivider()
+                SettingSwitchRow(
+                    title = "変換学習機能",
+                    subtitle = "選択した変換候補を端末内に記憶して順位を最適化",
+                    checked = settings.enableLearning,
+                    testTag = "switch_learning",
+                    onCheckedChange = { viewModel.setBoolSetting("learning", it) }
+                )
+                HorizontalDivider()
+                SettingSwitchRow(
+                    title = "次単語・文脈予測",
+                    subtitle = "確定後の前文脈・バイグラム学習から次に続く語句を候補バーに予測表示",
+                    checked = settings.nextWordPredictionEnabled,
+                    testTag = "switch_next_word_prediction",
+                    onCheckedChange = { viewModel.setBoolSetting("next_word_prediction", it) }
+                )
+                HorizontalDivider()
+                SettingSwitchRow(
+                    title = "N-gram・文節境界・Zero-Query 予測強化",
+                    subtitle = "同梱の N-gram 統計、文節コスト、記号/助数詞 Zero-Query 予測を変換へ統合",
+                    checked = settings.ngramScoringEnabled,
+                    testTag = "switch_ngram_scoring",
+                    onCheckedChange = { viewModel.setBoolSetting("ngram_scoring", it) }
+                )
+                HorizontalDivider()
+                SettingSwitchRow(
+                    title = "かな誤入力・濁点補正",
+                    subtitle = "隣接キー誤タップや濁点・半濁点抜けを補完して変換候補を提案",
+                    checked = settings.kanaTypoCorrectionEnabled,
+                    testTag = "switch_kana_typo_correction",
+                    onCheckedChange = { viewModel.setBoolSetting("kana_typo_correction", it) }
+                )
+                HorizontalDivider()
+                SettingSwitchRow(
+                    title = "英語 QWERTY スペル補正",
+                    subtitle = "ABC 配列で隣接キー誤入力や文字転置のスペル候補を自動提案",
+                    checked = settings.englishSpellCorrectionEnabled,
+                    testTag = "switch_english_spell_correction",
+                    onCheckedChange = { viewModel.setBoolSetting("english_spell_correction", it) }
                 )
                 HorizontalDivider()
                 SettingSwitchRow(
@@ -877,128 +1256,35 @@ fun SettingsScreen(
                 )
                 HorizontalDivider()
                 SettingSwitchRow(
-                    title = "Markdown クイックツールバー",
-                    subtitle = "見出し・太字・コードブロック・チェックリスト補助",
-                    checked = settings.showMarkdownToolbar,
-                    testTag = "switch_markdown",
-                    onCheckedChange = { viewModel.setBoolSetting("markdown", it) }
+                    title = "絵文字・顔文字・ことわざ候補",
+                    subtitle = "分類辞書による関連シンボル提案",
+                    checked = settings.enableEmojiAndKaomoji,
+                    testTag = "switch_emoji",
+                    onCheckedChange = { viewModel.setBoolSetting("emoji", it) }
                 )
-                HorizontalDivider()
-                SettingSwitchRow(
-                    title = "変換候補欄を2段で表示",
-                    subtitle = "候補を2行で並べて表示（下フリックで全画面拡張も利用できます）",
-                    checked = settings.candidateBarTwoRows,
-                    testTag = "switch_candidate_two_rows",
-                    onCheckedChange = { viewModel.setBoolSetting("candidate_two_rows", it) }
-                )
-                HorizontalDivider()
-                SettingSwitchRow(
-                    title = "ツールバーのモード切替チップ表示",
-                    subtitle = "アイドル時のツールバー左端「かな」等モードバッジを表示",
-                    checked = settings.showToolbarModeChip,
-                    testTag = "switch_toolbar_mode_chip",
-                    onCheckedChange = { viewModel.setBoolSetting("toolbar_mode_chip", it) }
-                )
-                HorizontalDivider()
-                SettingSwitchRow(
-                    title = "QWERTY 数字行を表示",
-                    subtitle = "ローマ字・ABC 配列の上部に 1〜0 の数字キー行を常時表示",
-                    checked = settings.showQwertyNumberRow,
-                    testTag = "switch_qwerty_number_row",
-                    onCheckedChange = { viewModel.setBoolSetting("qwerty_number_row", it) }
-                )
-                HorizontalDivider()
-                SettingSwitchRow(
-                    title = "数字キーボードの全角数字出力",
-                    subtitle = "ON で ０〜９ を全角出力（キーボード上の「半角/全角」でも切替可）",
-                    checked = settings.numberPadFullWidthDigits,
-                    testTag = "switch_numpad_fullwidth",
-                    onCheckedChange = { viewModel.setBoolSetting("numpad_fullwidth", it) }
-                )
-                HorizontalDivider()
-                SettingSwitchRow(
-                    title = "かなモードの空白を全角にする",
-                    subtitle = "かな・ローマ字・50音モードの空白キーで全角スペース（　）を入力",
-                    checked = settings.kanaFullWidthSpace,
-                    testTag = "switch_kana_full_width_space",
-                    onCheckedChange = { viewModel.setBoolSetting("kana_full_width_space", it) }
-                )
-                HorizontalDivider()
-                SettingSwitchRow(
-                    title = "変換学習機能",
-                    subtitle = "選択した変換候補を端末内に記憶して順位を最適化",
-                    checked = settings.enableLearning,
-                    testTag = "switch_learning",
-                    onCheckedChange = { viewModel.setBoolSetting("learning", it) }
-                )
-                HorizontalDivider()
-                SettingSwitchRow(
-                    title = "次単語・文脈予測",
-                    subtitle = "確定後の前文脈・バイグラム学習から次に続く語句を候補バーに予測表示",
-                    checked = settings.nextWordPredictionEnabled,
-                    testTag = "switch_next_word_prediction",
-                    onCheckedChange = { viewModel.setBoolSetting("next_word_prediction", it) }
-                )
-                HorizontalDivider()
-                SettingSwitchRow(
-                    title = "かな誤入力・濁点補正",
-                    subtitle = "隣接キー誤タップや濁点・半濁点抜けを補完して変換候補を提案",
-                    checked = settings.kanaTypoCorrectionEnabled,
-                    testTag = "switch_kana_typo_correction",
-                    onCheckedChange = { viewModel.setBoolSetting("kana_typo_correction", it) }
-                )
-                HorizontalDivider()
-                SettingSwitchRow(
-                    title = "英語入力の自動大文字化",
-                    subtitle = "ABC 配列で入力先頭や文末ピリオド後に自動で次の英字を大文字にします",
-                    checked = settings.englishAutoCapitalize,
-                    testTag = "switch_english_auto_cap",
-                    onCheckedChange = { viewModel.setBoolSetting("english_auto_cap", it) }
-                )
-                HorizontalDivider()
-                SettingSwitchRow(
-                    title = "英語スペース2連打で「. 」",
-                    subtitle = "ABC 配列で英単語直後に空白を2回続けて押すとピリオド＋空白に変換",
-                    checked = settings.englishDoubleSpacePeriod,
-                    testTag = "switch_english_double_space",
-                    onCheckedChange = { viewModel.setBoolSetting("english_double_space", it) }
-                )
-                HorizontalDivider()
-                SettingSwitchRow(
-                    title = "N-gram・文節境界・Zero-Query 予測強化",
-                    subtitle = "同梱の N-gram 統計、文節コスト、記号/助数詞 Zero-Query 予測を変換へ統合",
-                    checked = settings.ngramScoringEnabled,
-                    testTag = "switch_ngram_scoring",
-                    onCheckedChange = { viewModel.setBoolSetting("ngram_scoring", it) }
-                )
-                HorizontalDivider()
-                SettingSwitchRow(
-                    title = "英語 QWERTY スペル補正",
-                    subtitle = "ABC 配列で隣接キー誤入力や文字転置のスペル候補を自動提案",
-                    checked = settings.englishSpellCorrectionEnabled,
-                    testTag = "switch_english_spell_correction",
-                    onCheckedChange = { viewModel.setBoolSetting("english_spell_correction", it) }
-                )
-                HorizontalDivider()
-                SettingSwitchRow(
-                    title = "スペースキー横スワイプでカーソル移動",
-                    subtitle = "変換前・待機中にスペースキーを左右へスワイプして文字カーソルを連続移動",
-                    checked = settings.spaceSwipeCursorEnabled,
-                    testTag = "switch_space_swipe_cursor",
-                    onCheckedChange = { viewModel.setBoolSetting("space_swipe_cursor", it) }
-                )
-                HorizontalDivider()
-                SettingSwitchRow(
-                    title = "ツールバーに音声入力切替ボタンを表示",
-                    subtitle = "マイクアイコンの1タップで端末の音声入力 IME サブタイプへ切替",
-                    checked = settings.showVoiceInputButton,
-                    testTag = "switch_show_voice_input",
-                    onCheckedChange = { viewModel.setBoolSetting("show_voice_input", it) }
-                )
-                HorizontalDivider()
+            }
+        }
+
+        // 7. Privacy & Sensitive Data Controls
+        if (showPrivacyCard) ElevatedCard(
+            colors = CardDefaults.elevatedCardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+            ),
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(14.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Default.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text("プライバシー・機密設定", style = MaterialTheme.typography.titleMedium)
+                }
+                Spacer(Modifier.height(6.dp))
                 SettingSwitchRow(
                     title = "コピーの自動クリップボード履歴保存",
-                    subtitle = "他アプリでコピーしたテキストを自動保存（パスワード等の機密クリップは除外）",
+                    subtitle = "他アプリでコピーしたテキストを自動保存（初期値 OFF / パスワード等の機密クリップは除外）",
                     checked = settings.autoClipboardCaptureEnabled,
                     testTag = "switch_auto_clipboard_capture",
                     onCheckedChange = { viewModel.setBoolSetting("auto_clipboard_capture", it) }
@@ -1011,19 +1297,11 @@ fun SettingsScreen(
                     testTag = "switch_show_template_passwords",
                     onCheckedChange = { viewModel.setBoolSetting("show_template_passwords", it) }
                 )
-                HorizontalDivider()
-                SettingSwitchRow(
-                    title = "絵文字・顔文字・ことわざ候補",
-                    subtitle = "分類辞書による関連シンボル提案",
-                    checked = settings.enableEmojiAndKaomoji,
-                    testTag = "switch_emoji",
-                    onCheckedChange = { viewModel.setBoolSetting("emoji", it) }
-                )
             }
         }
 
-        // Full App Backup & Restore
-        ElevatedCard(
+        // 8. Full App Backup & Restore (supports encrypted password backup!)
+        if (showBackupLicenseCard) ElevatedCard(
             colors = CardDefaults.elevatedCardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow
             ),
@@ -1042,13 +1320,13 @@ fun SettingsScreen(
                     Text("全体バックアップと復元", style = MaterialTheme.typography.titleMedium)
                 }
                 Text(
-                    text = "ユーザー辞書・定型文（パスワード等の機密項目は保護のため除外）・学習データ・候補順序ルール・カスタム配列・設定を1つの JSON ファイルに保存します。",
+                    text = "ユーザー辞書・定型文・学習データ・候補順序・カスタム配列・設定を保存します。パスワード等の定型文も含める場合は「暗号化エクスポート」を選択できます。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
-                        onClick = { fullBackupExportLauncher.launch("sumire-full-backup.json") },
+                        onClick = { showExportChoiceDialog = true },
                         modifier = Modifier
                             .weight(1f)
                             .testTag("full_backup_export_button")
@@ -1071,8 +1349,8 @@ fun SettingsScreen(
             }
         }
 
-        // Privacy & Open-Source Notice
-        ElevatedCard(
+        // 9. Privacy & Open-Source Notice
+        if (showBackupLicenseCard) ElevatedCard(
             colors = CardDefaults.elevatedCardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow
             ),
@@ -1153,6 +1431,63 @@ fun SettingsScreen(
                 viewModel.setCustomThemeColor(activeSlot, argb)
                 editingColorSlot = null
             }
+        )
+    }
+
+    if (showExportChoiceDialog) {
+        ExportModeChoiceDialog(
+            title = "バックアップのエクスポート方式",
+            plaintextLabel = "通常保存（パスワード除外）",
+            encryptedLabel = "暗号化保存（パスワード含む）",
+            onSelectPlaintext = {
+                showExportChoiceDialog = false
+                fullBackupExportLauncher.launch("sumire-full-backup.json")
+            },
+            onSelectEncrypted = {
+                showExportChoiceDialog = false
+                showEncryptPassphraseDialog = true
+            },
+            onDismiss = { showExportChoiceDialog = false }
+        )
+    }
+
+    if (showEncryptPassphraseDialog) {
+        PassphrasePromptDialog(
+            title = "バックアップ暗号化パスフレーズ",
+            description = "復元時にこのパスフレーズが必要です。忘れると復号できません。",
+            requireConfirmation = true,
+            confirmButtonLabel = "保存先を選択",
+            onConfirm = { pass ->
+                showEncryptPassphraseDialog = false
+                pendingEncryptPassphrase = pass
+                fullBackupEncryptedExportLauncher.launch("sumire-full-backup-encrypted.json")
+            },
+            onDismiss = { showEncryptPassphraseDialog = false }
+        )
+    }
+
+    val encryptedRestoreRaw = pendingEncryptedRestoreRaw
+    if (encryptedRestoreRaw != null) {
+        PassphrasePromptDialog(
+            title = "暗号化バックアップの復号",
+            description = "バックアップ作成時に設定したパスフレーズを入力してください。",
+            requireConfirmation = false,
+            confirmButtonLabel = "復号して次へ",
+            onConfirm = { pass ->
+                pendingEncryptedRestoreRaw = null
+                runCatching {
+                    EncryptedBackupCodec.decrypt(
+                        rawEnvelope = encryptedRestoreRaw,
+                        passphrase = pass,
+                        expectedKind = EncryptedBackupCodec.KIND_FULL_BACKUP
+                    )
+                }.onSuccess { decryptedJson ->
+                    pendingRestoreRawJson = decryptedJson
+                }.onFailure {
+                    Toast.makeText(context, "復号に失敗しました。パスフレーズを確認してください", Toast.LENGTH_LONG).show()
+                }
+            },
+            onDismiss = { pendingEncryptedRestoreRaw = null }
         )
     }
 

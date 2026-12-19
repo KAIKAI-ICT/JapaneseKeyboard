@@ -2408,6 +2408,7 @@ private fun TenKeyFlickGrid(
     onStrongHaptic: () -> Unit
 ) {
     val rowH = settings.keyHeightDp.dp
+    val sideWeight = settings.tenKeySideColumnWeight.coerceIn(0.65f, 1.30f)
     val isPetalMode = settings.tenKeyInputStyle == TenKeyInputStyle.PETAL_RADIAL
     val activePopupKeys = remember { mutableStateMapOf<String, Int>() }
 
@@ -2436,7 +2437,7 @@ private fun TenKeyFlickGrid(
                                 palette = palette,
                                 height = rowH,
                                 modifier = Modifier
-                                    .weight(0.85f)
+                                    .weight(sideWeight)
                                     .testTag("tenkey_numpad_button"),
                                 contentDesc = "Open number pad"
                             ) { onHaptic(); controller.toggleNumberPad() }
@@ -2459,7 +2460,7 @@ private fun TenKeyFlickGrid(
                                 palette = palette,
                                 height = rowH,
                                 modifier = Modifier
-                                    .weight(0.85f)
+                                    .weight(sideWeight)
                                     .testTag("tenkey_mode_button"),
                                 isAccent = isKatakanaConvert && state.katakanaOverride != ComposingKatakanaOverride.NONE,
                                 contentDesc = if (isKatakanaConvert) {
@@ -2483,7 +2484,7 @@ private fun TenKeyFlickGrid(
                             label = "←",
                             palette = palette,
                             height = rowH,
-                            modifier = Modifier.weight(0.85f),
+                            modifier = Modifier.weight(sideWeight),
                             icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
                             contentDesc = "Move cursor left",
                             repeatOnHold = true
@@ -2494,7 +2495,7 @@ private fun TenKeyFlickGrid(
                             label = "記・絵",
                             palette = palette,
                             height = rowH,
-                            modifier = Modifier.weight(0.85f),
+                            modifier = Modifier.weight(sideWeight),
                             contentDesc = "Open symbol drawer"
                         ) { onHaptic(); controller.toggleDrawer(DrawerTab.EMOJI) }
                     }
@@ -2567,7 +2568,7 @@ private fun TenKeyFlickGrid(
                             settings = settings,
                             palette = palette,
                             height = rowH,
-                            modifier = Modifier.weight(0.95f),
+                            modifier = Modifier.weight(sideWeight),
                             controller = controller,
                             onNormalHaptic = onDeleteHaptic,
                             onStageEntryHaptic = onStageEntryHaptic,
@@ -2579,7 +2580,7 @@ private fun TenKeyFlickGrid(
                             label = "→",
                             palette = palette,
                             height = rowH,
-                            modifier = Modifier.weight(0.95f),
+                            modifier = Modifier.weight(sideWeight),
                             icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                             contentDesc = "Move cursor right",
                             repeatOnHold = true
@@ -2590,7 +2591,7 @@ private fun TenKeyFlickGrid(
                             label = if (state.fullComposingDisplay.isNotEmpty()) "変換" else "空白",
                             palette = palette,
                             height = rowH,
-                            modifier = Modifier.weight(0.95f),
+                            modifier = Modifier.weight(sideWeight),
                             icon = if (state.fullComposingDisplay.isEmpty()) Icons.Default.SpaceBar else null,
                             contentDesc = "Convert or Space",
                             spaceSwipeCursor = settings.spaceSwipeCursorEnabled,
@@ -2635,7 +2636,7 @@ private fun TenKeyFlickGrid(
                     palette = palette,
                     height = rowH,
                     modifier = Modifier
-                        .weight(0.85f)
+                        .weight(sideWeight)
                         .testTag("tenkey_r3_abc"),
                     isAccent = isKatakanaConvert && state.katakanaOverride != ComposingKatakanaOverride.NONE,
                     contentDesc = when {
@@ -2765,7 +2766,7 @@ private fun TenKeyFlickGrid(
                     label = if (state.fullComposingDisplay.isNotEmpty()) "確定" else "改行",
                     palette = palette,
                     height = rowH,
-                    modifier = Modifier.weight(0.95f),
+                    modifier = Modifier.weight(sideWeight),
                     isAccent = true,
                     icon = Icons.AutoMirrored.Filled.KeyboardReturn,
                     contentDesc = "Commit or Enter"
@@ -2789,6 +2790,7 @@ private fun NumberPadGrid(
     onStrongHaptic: () -> Unit
 ) {
     val rowH = settings.keyHeightDp.dp
+    val sideWeight = settings.tenKeySideColumnWeight.coerceIn(0.65f, 1.30f)
     val fullWidth = state.numberPadFullWidthDigits
     val activeFlickKeys = remember { mutableStateMapOf<String, Int>() }
 
@@ -2816,7 +2818,7 @@ private fun NumberPadGrid(
                             palette = palette,
                             height = rowH,
                             modifier = Modifier
-                                .weight(0.85f)
+                                .weight(sideWeight)
                                 .testTag("numpad_return_button"),
                             contentDesc = "${state.mode.label} に戻る ・ 長押しでアプリ設定",
                             onLongPress = { onStageEntryHaptic(); controller.openAppSettings() }
@@ -2827,7 +2829,7 @@ private fun NumberPadGrid(
                             label = "←",
                             palette = palette,
                             height = rowH,
-                            modifier = Modifier.weight(0.85f),
+                            modifier = Modifier.weight(sideWeight),
                             icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
                             contentDesc = "Move cursor left",
                             repeatOnHold = true
@@ -2838,7 +2840,7 @@ private fun NumberPadGrid(
                             label = "記・絵",
                             palette = palette,
                             height = rowH,
-                            modifier = Modifier.weight(0.85f),
+                            modifier = Modifier.weight(sideWeight),
                             contentDesc = "Open symbol drawer"
                         ) { onHaptic(); controller.toggleDrawer(DrawerTab.SYMBOL) }
                         else -> ActionKey(
@@ -2848,7 +2850,7 @@ private fun NumberPadGrid(
                             palette = palette,
                             height = rowH,
                             modifier = Modifier
-                                .weight(0.85f)
+                                .weight(sideWeight)
                                 .testTag("numpad_width_toggle"),
                             isAccent = fullWidth,
                             contentDesc = "Toggle full-width or half-width digits"
@@ -2895,7 +2897,7 @@ private fun NumberPadGrid(
                             settings = settings,
                             palette = palette,
                             height = rowH,
-                            modifier = Modifier.weight(0.95f),
+                            modifier = Modifier.weight(sideWeight),
                             controller = controller,
                             onNormalHaptic = onDeleteHaptic,
                             onStageEntryHaptic = onStageEntryHaptic,
@@ -2907,7 +2909,7 @@ private fun NumberPadGrid(
                             label = "→",
                             palette = palette,
                             height = rowH,
-                            modifier = Modifier.weight(0.95f),
+                            modifier = Modifier.weight(sideWeight),
                             icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                             contentDesc = "Move cursor right",
                             repeatOnHold = true
@@ -2918,7 +2920,7 @@ private fun NumberPadGrid(
                             label = "空白",
                             palette = palette,
                             height = rowH,
-                            modifier = Modifier.weight(0.95f),
+                            modifier = Modifier.weight(sideWeight),
                             icon = Icons.Default.SpaceBar,
                             contentDesc = "Space",
                             spaceSwipeCursor = settings.spaceSwipeCursorEnabled,
@@ -2935,7 +2937,7 @@ private fun NumberPadGrid(
                             label = "改行",
                             palette = palette,
                             height = rowH,
-                            modifier = Modifier.weight(0.95f),
+                            modifier = Modifier.weight(sideWeight),
                             isAccent = true,
                             icon = Icons.AutoMirrored.Filled.KeyboardReturn,
                             contentDesc = "Enter"
@@ -3019,6 +3021,19 @@ private fun PetalKeyButton(
                 .testTag("petal_key_${spec.id}"),
             contentAlignment = Alignment.Center
         ) {
+            if (spec.digitHint.isNotEmpty()) {
+                Text(
+                    text = spec.digitHint,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = SumireMonoFont,
+                    color = palette.subText.copy(alpha = 0.85f),
+                    maxLines = 1,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(top = 3.dp, start = 5.dp)
+                )
+            }
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)

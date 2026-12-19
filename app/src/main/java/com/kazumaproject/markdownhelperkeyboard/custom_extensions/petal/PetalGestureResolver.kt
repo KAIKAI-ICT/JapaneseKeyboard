@@ -46,7 +46,8 @@ data class PetalKeySpec(
     val id: String,
     val label: String,
     val stages: List<PetalStageLayout>,
-    val subHint: String = ""
+    val subHint: String = "",
+    val digitHint: String = ""
 ) {
     init {
         require(stages.isNotEmpty()) { "PetalKeySpec must have at least one stage" }
@@ -89,6 +90,7 @@ object PetalKeyMaps {
                 id = "a",
                 label = "あ",
                 subHint = "いうえお",
+                digitHint = "1",
                 stages = listOf(
                     PetalStageLayout("あ", "あ", "い", "う", "え", "お"),
                     PetalStageLayout("ぁ", "ぁ", "ぃ", "ぅ", "ぇ", "ぉ"),
@@ -99,6 +101,7 @@ object PetalKeyMaps {
                 id = "ka",
                 label = "か",
                 subHint = "きくけこ",
+                digitHint = "2",
                 stages = listOf(
                     PetalStageLayout("か", "か", "き", "く", "け", "こ"),
                     PetalStageLayout("が", "が", "ぎ", "ぐ", "げ", "ご")
@@ -108,6 +111,7 @@ object PetalKeyMaps {
                 id = "sa",
                 label = "さ",
                 subHint = "しすせそ",
+                digitHint = "3",
                 stages = listOf(
                     PetalStageLayout("さ", "さ", "し", "す", "せ", "そ"),
                     PetalStageLayout("ざ", "ざ", "じ", "ず", "ぜ", "ぞ")
@@ -119,6 +123,7 @@ object PetalKeyMaps {
                 id = "ta",
                 label = "た",
                 subHint = "ちつてと",
+                digitHint = "4",
                 stages = listOf(
                     PetalStageLayout("た", "た", "ち", "つ", "て", "と"),
                     PetalStageLayout("だ", "だ", "ぢ", "づ", "で", "ど"),
@@ -129,6 +134,7 @@ object PetalKeyMaps {
                 id = "na",
                 label = "な",
                 subHint = "にぬねの",
+                digitHint = "5",
                 stages = listOf(
                     PetalStageLayout("な", "な", "に", "ぬ", "ね", "の")
                 )
@@ -137,6 +143,7 @@ object PetalKeyMaps {
                 id = "ha",
                 label = "は",
                 subHint = "ひふへほ",
+                digitHint = "6",
                 stages = listOf(
                     PetalStageLayout("は", "は", "ひ", "ふ", "へ", "ほ"),
                     PetalStageLayout("ば", "ば", "び", "ぶ", "べ", "ぼ"),
@@ -149,6 +156,7 @@ object PetalKeyMaps {
                 id = "ma",
                 label = "ま",
                 subHint = "みむめも",
+                digitHint = "7",
                 stages = listOf(
                     PetalStageLayout("ま", "ま", "み", "む", "め", "も")
                 )
@@ -157,6 +165,7 @@ object PetalKeyMaps {
                 id = "ya",
                 label = "や",
                 subHint = "「ゆ」よ",
+                digitHint = "8",
                 stages = listOf(
                     PetalStageLayout("や", "や", "「", "ゆ", "」", "よ"),
                     PetalStageLayout("ゃ", "ゃ", "「", "ゅ", "」", "ょ")
@@ -166,6 +175,7 @@ object PetalKeyMaps {
                 id = "ra",
                 label = "ら",
                 subHint = "りるれろ",
+                digitHint = "9",
                 stages = listOf(
                     PetalStageLayout("ら", "ら", "り", "る", "れ", "ろ")
                 )
@@ -177,6 +187,7 @@ object PetalKeyMaps {
         id = "wa",
         label = "わ",
         subHint = "をんー",
+        digitHint = "0",
         stages = listOf(
             PetalStageLayout("わ", "わ", "を", "ん", "〜", "ー"),
             PetalStageLayout("ゎ", "ゎ", "を", "ん", "〜", "ー")

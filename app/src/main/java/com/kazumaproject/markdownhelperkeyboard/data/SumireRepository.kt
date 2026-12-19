@@ -16,6 +16,7 @@ import com.kazumaproject.markdownhelperkeyboard.data.db.SumireDatabase
 import com.kazumaproject.markdownhelperkeyboard.data.db.UserDictionaryEntity
 import com.kazumaproject.markdownhelperkeyboard.data.db.UserTemplateEntity
 import androidx.room.withTransaction
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.privacy.EncryptedBackupCodec
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.privacy.SensitiveTemplateCipherCodec
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.snippet.QuickSnippetSpec
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.SumirePreferences
@@ -243,6 +244,25 @@ class SumireRepository(
 
     suspend fun exportTemplatesJson(includeSensitive: Boolean = false): String =
         exportTemplatesWithReport(includeSensitive).json
+
+    suspend fun exportTemplatesEncrypted(passphrase: String): String = withContext(Dispatchers.IO) {
+        val plain = exportTemplatesJson(includeSensitive = true)
+        EncryptedBackupCodec.encrypt(
+            plaintextJson = plain,
+            passphrase = passphrase,
+            kind = EncryptedBackupCodec.KIND_TEMPLATES
+        )
+    }
+
+    suspend fun importTemplatesEncrypted(rawEnvelope: String, passphrase: String): Int =
+        withContext(Dispatchers.IO) {
+            val decryptedJson = EncryptedBackupCodec.decrypt(
+                rawEnvelope = rawEnvelope,
+                passphrase = passphrase,
+                expectedKind = EncryptedBackupCodec.KIND_TEMPLATES
+            )
+            importTemplatesJson(decryptedJson)
+        }
 
     suspend fun importTemplatesJson(raw: String): Int = withContext(Dispatchers.IO) {
         val items = json.decodeFromString<List<UserTemplateBackupItem>>(raw)
@@ -582,6 +602,18 @@ class SumireRepository(
         settings: SumireSettings,
         includeSensitiveTemplates: Boolean = false
     ): String = exportFullBackupWithReport(settings, includeSensitiveTemplates).json
+
+    suspend fun exportFullBackupEncrypted(
+        settings: SumireSettings,
+        passphrase: String
+    ): String = withContext(Dispatchers.IO) {
+        val plain = exportFullBackupJson(settings = settings, includeSensitiveTemplates = true)
+        EncryptedBackupCodec.encrypt(
+            plaintextJson = plain,
+            passphrase = passphrase,
+            kind = EncryptedBackupCodec.KIND_FULL_BACKUP
+        )
+    }
 
     suspend fun importFullBackupJson(
         raw: String,

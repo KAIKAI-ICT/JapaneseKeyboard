@@ -78,6 +78,7 @@ data class SumireSettings(
     val englishAutoCapitalize: Boolean = true,
     val englishDoubleSpacePeriod: Boolean = true,
     val keyHeightDp: Float = 52f,
+    val tenKeySideColumnWeight: Float = 0.90f,
     val keyboardBottomOffsetDp: Float = KeyboardPositionSpec.DEFAULT_BOTTOM_OFFSET_DP,
     val keyboardSideMarginDp: Float = KeyboardPositionSpec.DEFAULT_SIDE_MARGIN_DP,
     val keyboardHorizontalAlignment: KeyboardHorizontalAlignment = KeyboardHorizontalAlignment.CENTER,
@@ -134,6 +135,7 @@ class SumirePreferences(private val context: Context) {
         val ENGLISH_AUTO_CAPITALIZE = booleanPreferencesKey("english_auto_capitalize_preference")
         val ENGLISH_DOUBLE_SPACE_PERIOD = booleanPreferencesKey("english_double_space_period_preference")
         val KEY_HEIGHT_DP = floatPreferencesKey("key_height_dp")
+        val TENKEY_SIDE_COLUMN_WEIGHT = floatPreferencesKey("tenkey_side_column_weight_preference")
         val KEYBOARD_BOTTOM_OFFSET_DP = floatPreferencesKey("keyboard_bottom_offset_dp_preference")
         val KEYBOARD_SIDE_MARGIN_DP = floatPreferencesKey("keyboard_side_margin_dp_preference")
         val KEYBOARD_HORIZONTAL_ALIGNMENT = stringPreferencesKey("keyboard_horizontal_alignment_preference")
@@ -210,6 +212,7 @@ class SumirePreferences(private val context: Context) {
             englishAutoCapitalize = prefs[Keys.ENGLISH_AUTO_CAPITALIZE] ?: true,
             englishDoubleSpacePeriod = prefs[Keys.ENGLISH_DOUBLE_SPACE_PERIOD] ?: true,
             keyHeightDp = prefs[Keys.KEY_HEIGHT_DP] ?: 52f,
+            tenKeySideColumnWeight = (prefs[Keys.TENKEY_SIDE_COLUMN_WEIGHT] ?: 0.90f).coerceIn(0.65f, 1.30f),
             keyboardBottomOffsetDp = KeyboardPositionSpec.clampBottomOffsetDp(
                 prefs[Keys.KEYBOARD_BOTTOM_OFFSET_DP] ?: KeyboardPositionSpec.DEFAULT_BOTTOM_OFFSET_DP
             ),
@@ -326,6 +329,10 @@ class SumirePreferences(private val context: Context) {
 
     suspend fun updateKeyHeight(heightDp: Float) {
         context.sumireDataStore.edit { it[Keys.KEY_HEIGHT_DP] = heightDp.coerceIn(40f, 68f) }
+    }
+
+    suspend fun updateTenKeySideColumnWeight(weight: Float) {
+        context.sumireDataStore.edit { it[Keys.TENKEY_SIDE_COLUMN_WEIGHT] = weight.coerceIn(0.65f, 1.30f) }
     }
 
     suspend fun updateKeyboardBottomOffsetDp(offsetDp: Float) {
@@ -460,6 +467,7 @@ class SumirePreferences(private val context: Context) {
             prefs[Keys.ENGLISH_AUTO_CAPITALIZE] = settings.englishAutoCapitalize
             prefs[Keys.ENGLISH_DOUBLE_SPACE_PERIOD] = settings.englishDoubleSpacePeriod
             prefs[Keys.KEY_HEIGHT_DP] = settings.keyHeightDp.coerceIn(40f, 68f)
+            prefs[Keys.TENKEY_SIDE_COLUMN_WEIGHT] = settings.tenKeySideColumnWeight.coerceIn(0.65f, 1.30f)
             prefs[Keys.KEYBOARD_BOTTOM_OFFSET_DP] =
                 KeyboardPositionSpec.clampBottomOffsetDp(settings.keyboardBottomOffsetDp)
             prefs[Keys.KEYBOARD_SIDE_MARGIN_DP] =

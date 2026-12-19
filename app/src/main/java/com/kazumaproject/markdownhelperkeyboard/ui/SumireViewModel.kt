@@ -633,6 +633,8 @@ class SumireViewModel(
     fun setQwertyFlickUpMode(mode: com.kazumaproject.markdownhelperkeyboard.custom_extensions.qwerty.QwertyFlickUpMode) =
         viewModelScope.launch { preferences.updateQwertyFlickUpMode(mode) }
     fun setKeyHeight(heightDp: Float) = viewModelScope.launch { preferences.updateKeyHeight(heightDp) }
+    fun setTenKeySideColumnWeight(weight: Float) =
+        viewModelScope.launch { preferences.updateTenKeySideColumnWeight(weight) }
     fun setKeyboardBottomOffsetDp(offsetDp: Float) =
         viewModelScope.launch { preferences.updateKeyboardBottomOffsetDp(offsetDp) }
     fun setKeyboardSideMarginDp(marginDp: Float) =

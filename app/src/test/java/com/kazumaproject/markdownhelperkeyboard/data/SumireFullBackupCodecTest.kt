@@ -35,6 +35,7 @@ class SumireFullBackupCodecTest {
             spaceSwipeStepDp = 18f,
             showVoiceInputButton = false,
             autoClipboardCaptureEnabled = true,
+            tenKeySideColumnWeight = 1.05f,
             keyboardBottomOffsetDp = 12f,
             keyboardHorizontalAlignment = KeyboardHorizontalAlignment.RIGHT,
             oneHandedMode = OneHandedMode.RIGHT,
@@ -87,6 +88,7 @@ class SumireFullBackupCodecTest {
         assertEquals(originalSettings.showVoiceInputButton, restoredSettings.showVoiceInputButton)
         assertEquals(originalSettings.oneHandedMode, restoredSettings.oneHandedMode)
         assertEquals(originalSettings.showTemplatePasswordsByDefault, restoredSettings.showTemplatePasswordsByDefault)
+        assertEquals(originalSettings.tenKeySideColumnWeight, restoredSettings.tenKeySideColumnWeight, 0.001f)
         assertEquals(originalSettings.recentSymbols, restoredSettings.recentSymbols)
     }
 

@@ -70,9 +70,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kazumaproject.markdownhelperkeyboard.candidate_order.model.CandidateOrderScope
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.privacy.EncryptedBackupCodec
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.snippet.QuickSnippetCategory
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.snippet.QuickSnippetSpec
 import com.kazumaproject.markdownhelperkeyboard.ui.SumireViewModel
+import com.kazumaproject.markdownhelperkeyboard.ui.components.ExportModeChoiceDialog
+import com.kazumaproject.markdownhelperkeyboard.ui.components.PassphrasePromptDialog
 import com.kazumaproject.markdownhelperkeyboard.ui.theme.SumireMonoFont
 import kotlinx.coroutines.launch
 
@@ -334,6 +337,11 @@ private fun UserTemplatesTab(viewModel: SumireViewModel) {
         }
     }
 
+    var showExportChoiceDialog by remember { mutableStateOf(false) }
+    var showEncryptPassphraseDialog by remember { mutableStateOf(false) }
+    var pendingEncryptedExportPassphrase by remember { mutableStateOf<String?>(null) }
+    var pendingEncryptedImportRaw by remember { mutableStateOf<String?>(null) }
+
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) {
             scope.launch {
@@ -348,14 +356,87 @@ private fun UserTemplatesTab(viewModel: SumireViewModel) {
             }
         }
     }
+    val encryptedExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        val pass = pendingEncryptedExportPassphrase
+        pendingEncryptedExportPassphrase = null
+        if (uri != null && !pass.isNullOrEmpty()) {
+            scope.launch {
+                runCatching {
+                    val encrypted = viewModel.repository.exportTemplatesEncrypted(pass)
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(encrypted.toByteArray()) }
+                }.onSuccess {
+                    Toast.makeText(context, "暗号化して定型文（パスワード含む）を保存しました", Toast.LENGTH_LONG).show()
+                }.onFailure { err ->
+                    Toast.makeText(context, "暗号化保存に失敗しました: ${err.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             scope.launch {
                 val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText().orEmpty()
-                val count = runCatching { viewModel.repository.importTemplatesJson(raw) }.getOrDefault(0)
-                Toast.makeText(context, "${count}件の定型文をインポートしました", Toast.LENGTH_SHORT).show()
+                if (EncryptedBackupCodec.isEncryptedEnvelope(raw)) {
+                    pendingEncryptedImportRaw = raw
+                } else {
+                    val count = runCatching { viewModel.repository.importTemplatesJson(raw) }.getOrDefault(0)
+                    Toast.makeText(context, "${count}件の定型文をインポートしました", Toast.LENGTH_SHORT).show()
+                }
             }
         }
+    }
+
+    if (showExportChoiceDialog) {
+        ExportModeChoiceDialog(
+            title = "定型文のエクスポート方式",
+            onSelectPlaintext = {
+                showExportChoiceDialog = false
+                exportLauncher.launch("sumire-templates.json")
+            },
+            onSelectEncrypted = {
+                showExportChoiceDialog = false
+                showEncryptPassphraseDialog = true
+            },
+            onDismiss = { showExportChoiceDialog = false }
+        )
+    }
+
+    if (showEncryptPassphraseDialog) {
+        PassphrasePromptDialog(
+            title = "暗号化パスフレーズを設定",
+            description = "復元時にこのパスフレーズが必要です。忘れると復号できません。",
+            requireConfirmation = true,
+            confirmButtonLabel = "保存先を選択",
+            onConfirm = { pass ->
+                showEncryptPassphraseDialog = false
+                pendingEncryptedExportPassphrase = pass
+                encryptedExportLauncher.launch("sumire-templates-encrypted.json")
+            },
+            onDismiss = { showEncryptPassphraseDialog = false }
+        )
+    }
+
+    val encryptedRawToImport = pendingEncryptedImportRaw
+    if (encryptedRawToImport != null) {
+        PassphrasePromptDialog(
+            title = "暗号化ファイルの復号",
+            description = "エクスポート時に設定したパスフレーズを入力してください。",
+            requireConfirmation = false,
+            confirmButtonLabel = "復号して復元",
+            onConfirm = { pass ->
+                pendingEncryptedImportRaw = null
+                scope.launch {
+                    runCatching { viewModel.repository.importTemplatesEncrypted(encryptedRawToImport, pass) }
+                        .onSuccess { count ->
+                            Toast.makeText(context, "${count}件の定型文を復元しました", Toast.LENGTH_SHORT).show()
+                        }
+                        .onFailure {
+                            Toast.makeText(context, "復号に失敗しました。パスフレーズを確認してください", Toast.LENGTH_LONG).show()
+                        }
+                }
+            },
+            onDismiss = { pendingEncryptedImportRaw = null }
+        )
     }
 
     Column(
@@ -374,7 +455,7 @@ private fun UserTemplatesTab(viewModel: SumireViewModel) {
                 Text("インポート")
             }
             OutlinedButton(
-                onClick = { exportLauncher.launch("sumire-templates.json") },
+                onClick = { showExportChoiceDialog = true },
                 modifier = Modifier.weight(1f)
             ) {
                 Icon(Icons.Default.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
