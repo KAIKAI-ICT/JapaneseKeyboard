@@ -72,6 +72,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.KeyboardCapslock
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.OpenWith
@@ -1604,6 +1605,35 @@ private fun CandidateStripBar(
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = palette.accentBg
+                            )
+                        }
+                    }
+                }
+
+                if (state.isIncognitoInput) {
+                    Surface(
+                        color = palette.specialKeyBg,
+                        shape = RoundedCornerShape(8.dp),
+                        border = androidx.compose.foundation.BorderStroke(0.8.dp, palette.accentBg.copy(alpha = 0.65f)),
+                        modifier = Modifier.testTag("toolbar_incognito_badge")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = if (state.isPasswordField) "パスワード入力モード（非学習）" else "非学習モード",
+                                tint = palette.accentBg,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = if (state.isPasswordField) "保護" else "非学習",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.accentBg,
+                                maxLines = 1
                             )
                         }
                     }

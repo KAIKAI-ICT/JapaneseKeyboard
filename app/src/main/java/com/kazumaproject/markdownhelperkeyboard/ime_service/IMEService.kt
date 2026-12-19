@@ -34,6 +34,7 @@ import com.kazumaproject.markdownhelperkeyboard.MainActivity
 import com.kazumaproject.markdownhelperkeyboard.SumireApplication
 import com.kazumaproject.markdownhelperkeyboard.clipboard_history.ClipboardCapturePolicy
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.delete.EditorTextConnection
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.privacy.InputPrivacyPolicy
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.SumireSettings
 import com.kazumaproject.markdownhelperkeyboard.keyboard.ImeTarget
 import com.kazumaproject.markdownhelperkeyboard.keyboard.KeyboardController
@@ -60,7 +61,8 @@ class IMEService : InputMethodService(), LifecycleOwner, ViewModelStoreOwner, Sa
 
     private lateinit var controller: KeyboardController
     private var clipboardManager: ClipboardManager? = null
-    private var autoClipboardCaptureEnabled: Boolean = true
+    private var autoClipboardCaptureEnabled: Boolean = false
+    private var isPrivateEditorFocused: Boolean = false
     private var lastCapturedClipboardText: String? = null
 
     private val primaryClipListener = ClipboardManager.OnPrimaryClipChangedListener {
@@ -272,13 +274,17 @@ class IMEService : InputMethodService(), LifecycleOwner, ViewModelStoreOwner, Sa
         super.onStartInputView(info, restarting)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        val inputType = info?.inputType ?: 0
+        val imeOptions = info?.imeOptions ?: 0
+        isPrivateEditorFocused = InputPrivacyPolicy.evaluate(inputType, imeOptions).isPrivateInput
         controller.clearComposing()
-        controller.applyEditorInputType(info?.inputType ?: 0, restarting)
+        controller.applyEditorInputType(inputType, restarting, imeOptions)
         capturePrimaryClipIfAllowed()
         controller.refreshDrawers()
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        isPrivateEditorFocused = false
         controller.clearSnippetDraftForHide()
         controller.clearComposing()
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
@@ -296,7 +302,7 @@ class IMEService : InputMethodService(), LifecycleOwner, ViewModelStoreOwner, Sa
     }
 
     private fun capturePrimaryClipIfAllowed() {
-        if (!autoClipboardCaptureEnabled) return
+        if (!autoClipboardCaptureEnabled || isPrivateEditorFocused) return
         val cm = clipboardManager ?: return
         val clip = runCatching { cm.primaryClip }.getOrNull() ?: return
         if (clip.itemCount <= 0) return

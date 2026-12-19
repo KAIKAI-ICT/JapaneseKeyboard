@@ -112,9 +112,17 @@ fun SettingsScreen(
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                val backupJson = viewModel.repository.exportFullBackupJson(settings)
-                context.contentResolver.openOutputStream(uri)?.use { it.write(backupJson.toByteArray()) }
-                Toast.makeText(context, "全体バックアップを保存しました", Toast.LENGTH_SHORT).show()
+                val report = viewModel.repository.exportFullBackupWithReport(
+                    settings = settings,
+                    includeSensitiveTemplates = false
+                )
+                context.contentResolver.openOutputStream(uri)?.use { it.write(report.json.toByteArray()) }
+                val message = if (report.excludedSensitiveCount > 0) {
+                    "全体バックアップを保存しました（パスワード等の定型文 ${report.excludedSensitiveCount}件は保護のため除外）"
+                } else {
+                    "全体バックアップを保存しました"
+                }
+                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -1034,7 +1042,7 @@ fun SettingsScreen(
                     Text("全体バックアップと復元", style = MaterialTheme.typography.titleMedium)
                 }
                 Text(
-                    text = "ユーザー辞書・定型文・学習データ（バイグラム含む）・候補順序ルール・カスタム配列・すべての設定（カスタム3色テーマ含む）を1つの JSON ファイルに保存します。",
+                    text = "ユーザー辞書・定型文（パスワード等の機密項目は保護のため除外）・学習データ・候補順序ルール・カスタム配列・設定を1つの JSON ファイルに保存します。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1083,7 +1091,7 @@ fun SettingsScreen(
                     Text("プライバシーとライセンス", style = MaterialTheme.typography.titleMedium)
                 }
                 Text(
-                    text = "Sumire (v${BuildConfig.VERSION_NAME}) は INTERNET 権限を一切宣言していません。すべての漢字変換、学習履歴、クリップボード履歴、ユーザー辞書はお使いの端末内のみで完結します。",
+                    text = "Sumire (v${BuildConfig.VERSION_NAME}) は INTERNET 権限を一切宣言していません。すべての漢字変換、学習履歴、クリップボード履歴、ユーザー辞書はお使いの端末内のみで完結します。パスワード欄や非学習フラグ付き入力欄では学習とクリップボード自動保存を自動停止し、機密定型文は Android Keystore（AES-256-GCM）で暗号化保存されます。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

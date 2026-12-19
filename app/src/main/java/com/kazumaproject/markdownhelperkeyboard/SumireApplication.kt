@@ -36,6 +36,7 @@ class SumireApplication : Application() {
         conversionEngine = JapaneseConversionEngine(dictionaryStore, repository)
 
         appScope.launch {
+            runCatching { repository.migratePlaintextSensitiveTemplates() }
             dictionaryStore.loadFastDictionaries()
             dictionaryStore.loadSystemDictionary()
             _systemDictionaryLoaded.value = dictionaryStore.isSystemReady
