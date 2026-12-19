@@ -105,6 +105,7 @@ data class SumireSettingsBackupSnapshot(
     val candidateBarTwoRows: Boolean = false,
     val enableLearning: Boolean = true,
     val enableEmojiAndKaomoji: Boolean = true,
+    val showTemplatePasswordsByDefault: Boolean = false,
     val recentSymbols: List<RecentSymbolBackupItem> = emptyList()
 )
 
@@ -210,6 +211,7 @@ object SumireFullBackupCodec {
             candidateBarTwoRows = settings.candidateBarTwoRows,
             enableLearning = settings.enableLearning,
             enableEmojiAndKaomoji = settings.enableEmojiAndKaomoji,
+            showTemplatePasswordsByDefault = settings.showTemplatePasswordsByDefault,
             recentSymbols = settings.recentSymbols.map {
                 RecentSymbolBackupItem(
                     text = it.text,
@@ -293,6 +295,7 @@ object SumireFullBackupCodec {
             candidateBarTwoRows = snapshot.candidateBarTwoRows,
             enableLearning = snapshot.enableLearning,
             enableEmojiAndKaomoji = snapshot.enableEmojiAndKaomoji,
+            showTemplatePasswordsByDefault = snapshot.showTemplatePasswordsByDefault,
             recentSymbols = snapshot.recentSymbols
                 .filter { it.text.isNotEmpty() }
                 .take(RecentSymbolHistoryManager.DEFAULT_MAX_ITEMS)

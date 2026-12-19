@@ -67,4 +67,66 @@ class QuickSnippetSpecTest {
         assertEquals("めーる", QuickSnippetSpec.displayBadge("", "めーる"))
         assertEquals("定型", QuickSnippetSpec.displayBadge("", ""))
     }
+
+    @Test
+    fun `resolveCategory classifies standard and custom template labels`() {
+        assertEquals(QuickSnippetCategory.EMAIL, QuickSnippetSpec.resolveCategory("メール", "めーる"))
+        assertEquals(QuickSnippetCategory.EMAIL, QuickSnippetSpec.resolveCategory("仕事Mail", "しごと"))
+        assertEquals(QuickSnippetCategory.PASSWORD, QuickSnippetSpec.resolveCategory("仕事PW", "ていけい"))
+        assertEquals(QuickSnippetCategory.ADDRESS, QuickSnippetSpec.resolveCategory("自宅住所", "じたく"))
+        assertEquals(QuickSnippetCategory.PHONE, QuickSnippetSpec.resolveCategory("携帯番号", "けいたい"))
+        assertEquals(QuickSnippetCategory.ACCOUNT_ID, QuickSnippetSpec.resolveCategory("ログインID", "ろぐいん"))
+        assertEquals(QuickSnippetCategory.GREETING, QuickSnippetSpec.resolveCategory("お世話挨拶", "おせわ"))
+        assertEquals(QuickSnippetCategory.PHRASE, QuickSnippetSpec.resolveCategory("署名", "しょめい"))
+    }
+
+    @Test
+    fun `sortByRecentUsage places most recently used first then newest created`() {
+        data class Item(val id: Long, val lastUsedAt: Long, val createdAt: Long)
+
+        val items = listOf(
+            Item(id = 1L, lastUsedAt = 0L, createdAt = 100L),
+            Item(id = 2L, lastUsedAt = 500L, createdAt = 50L),
+            Item(id = 3L, lastUsedAt = 0L, createdAt = 300L),
+            Item(id = 4L, lastUsedAt = 900L, createdAt = 10L)
+        )
+
+        val sorted = QuickSnippetSpec.sortByRecentUsage(
+            items = items,
+            lastUsedAt = { it.lastUsedAt },
+            createdAt = { it.createdAt },
+            id = { it.id }
+        )
+        assertEquals(listOf(4L, 2L, 3L, 1L), sorted.map { it.id })
+    }
+
+    @Test
+    fun `availableCategories returns present genres in enum order`() {
+        val items = listOf(
+            "署名" to "しょめい",
+            "仕事PW" to "ぱす",
+            "メール" to "めーる"
+        )
+        val categories = QuickSnippetSpec.availableCategories(
+            items = items,
+            label = { it.first },
+            reading = { it.second }
+        )
+        assertEquals(
+            listOf(
+                QuickSnippetCategory.EMAIL,
+                QuickSnippetCategory.PASSWORD,
+                QuickSnippetCategory.PHRASE
+            ),
+            categories
+        )
+    }
+
+    @Test
+    fun `isSensitiveRevealed respects default setting and per-item override`() {
+        assertFalse(QuickSnippetSpec.isSensitiveRevealed(defaultShowPasswords = false, perItemOverride = null))
+        assertTrue(QuickSnippetSpec.isSensitiveRevealed(defaultShowPasswords = false, perItemOverride = true))
+        assertTrue(QuickSnippetSpec.isSensitiveRevealed(defaultShowPasswords = true, perItemOverride = null))
+        assertFalse(QuickSnippetSpec.isSensitiveRevealed(defaultShowPasswords = true, perItemOverride = false))
+    }
 }

@@ -37,7 +37,8 @@ data class UserDictionaryBackupItem(
 data class UserTemplateBackupItem(
     val reading: String,
     val content: String,
-    val label: String = ""
+    val label: String = "",
+    val lastUsedAt: Long = 0L
 )
 
 @Serializable
@@ -163,12 +164,21 @@ class SumireRepository(
 
     suspend fun deleteTemplate(id: Long) = db.userTemplateDao().deleteById(id)
 
+    suspend fun markTemplateUsed(id: Long) {
+        db.userTemplateDao().markUsed(id, System.currentTimeMillis())
+    }
+
+    suspend fun markTemplateUsedByContent(reading: String, content: String) {
+        if (reading.isBlank() || content.isEmpty()) return
+        db.userTemplateDao().markUsedByContent(reading.trim(), content, System.currentTimeMillis())
+    }
+
     suspend fun findTemplatesExact(reading: String): List<UserTemplateEntity> =
         if (reading.isBlank()) emptyList() else db.userTemplateDao().findExact(reading)
 
     suspend fun exportTemplatesJson(): String = withContext(Dispatchers.IO) {
         val items = db.userTemplateDao().getAll().map {
-            UserTemplateBackupItem(it.reading, it.content, it.label)
+            UserTemplateBackupItem(it.reading, it.content, it.label, it.lastUsedAt)
         }
         json.encodeToString(items)
     }
@@ -176,7 +186,14 @@ class SumireRepository(
     suspend fun importTemplatesJson(raw: String): Int = withContext(Dispatchers.IO) {
         val items = json.decodeFromString<List<UserTemplateBackupItem>>(raw)
         val entities = items.filter { it.reading.isNotBlank() && it.content.isNotEmpty() }
-            .map { UserTemplateEntity(reading = it.reading.trim(), content = it.content, label = it.label) }
+            .map {
+                UserTemplateEntity(
+                    reading = it.reading.trim(),
+                    content = it.content,
+                    label = it.label,
+                    lastUsedAt = it.lastUsedAt
+                )
+            }
         db.userTemplateDao().insertAll(entities)
         entities.size
     }
@@ -436,7 +453,7 @@ class SumireRepository(
             UserDictionaryBackupItem(it.reading, it.word, it.pos)
         }
         val templates = db.userTemplateDao().getAll().map {
-            UserTemplateBackupItem(it.reading, it.content, it.label)
+            UserTemplateBackupItem(it.reading, it.content, it.label, it.lastUsedAt)
         }
         val learnedWords = db.learnedWordDao().getAll().map {
             LearnedWordBackupItem(
@@ -535,7 +552,8 @@ class SumireRepository(
                     UserTemplateEntity(
                         reading = it.reading.trim(),
                         content = it.content,
-                        label = it.label.trim()
+                        label = it.label.trim(),
+                        lastUsedAt = it.lastUsedAt
                     )
                 }
             if (templateEntities.isNotEmpty()) {

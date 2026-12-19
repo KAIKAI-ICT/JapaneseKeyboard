@@ -110,6 +110,7 @@ data class SumireSettings(
     val candidateBarTwoRows: Boolean = false,
     val enableLearning: Boolean = true,
     val enableEmojiAndKaomoji: Boolean = true,
+    val showTemplatePasswordsByDefault: Boolean = false,
     val recentSymbols: List<RecentSymbolEntry> = emptyList()
 )
 
@@ -165,6 +166,7 @@ class SumirePreferences(private val context: Context) {
         val CANDIDATE_BAR_TWO_ROWS = booleanPreferencesKey("candidate_bar_two_rows_preference")
         val ENABLE_LEARNING = booleanPreferencesKey("enable_learning")
         val ENABLE_EMOJI_KAOMOJI = booleanPreferencesKey("enable_emoji_kaomoji")
+        val SHOW_TEMPLATE_PASSWORDS_BY_DEFAULT = booleanPreferencesKey("show_template_passwords_by_default_preference")
         val RECENT_SYMBOLS_JSON = stringPreferencesKey("recent_symbols_json_preference")
     }
 
@@ -248,6 +250,7 @@ class SumirePreferences(private val context: Context) {
             candidateBarTwoRows = prefs[Keys.CANDIDATE_BAR_TWO_ROWS] ?: false,
             enableLearning = prefs[Keys.ENABLE_LEARNING] ?: true,
             enableEmojiAndKaomoji = prefs[Keys.ENABLE_EMOJI_KAOMOJI] ?: true,
+            showTemplatePasswordsByDefault = prefs[Keys.SHOW_TEMPLATE_PASSWORDS_BY_DEFAULT] ?: false,
             recentSymbols = RecentSymbolHistoryManager.decodeJson(prefs[Keys.RECENT_SYMBOLS_JSON]),
         )
     }
@@ -428,6 +431,7 @@ class SumirePreferences(private val context: Context) {
                 "candidate_two_rows" -> prefs[Keys.CANDIDATE_BAR_TWO_ROWS] = value
                 "learning" -> prefs[Keys.ENABLE_LEARNING] = value
                 "emoji" -> prefs[Keys.ENABLE_EMOJI_KAOMOJI] = value
+                "show_template_passwords" -> prefs[Keys.SHOW_TEMPLATE_PASSWORDS_BY_DEFAULT] = value
             }
         }
     }
@@ -491,6 +495,7 @@ class SumirePreferences(private val context: Context) {
             prefs[Keys.CANDIDATE_BAR_TWO_ROWS] = settings.candidateBarTwoRows
             prefs[Keys.ENABLE_LEARNING] = settings.enableLearning
             prefs[Keys.ENABLE_EMOJI_KAOMOJI] = settings.enableEmojiAndKaomoji
+            prefs[Keys.SHOW_TEMPLATE_PASSWORDS_BY_DEFAULT] = settings.showTemplatePasswordsByDefault
             prefs[Keys.RECENT_SYMBOLS_JSON] = encodedSymbols
         }
     }

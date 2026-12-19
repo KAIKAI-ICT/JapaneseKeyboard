@@ -38,6 +38,7 @@ class SumireFullBackupCodecTest {
             keyboardBottomOffsetDp = 12f,
             keyboardHorizontalAlignment = KeyboardHorizontalAlignment.RIGHT,
             oneHandedMode = OneHandedMode.RIGHT,
+            showTemplatePasswordsByDefault = true,
             recentSymbols = listOf(RecentSymbolEntry(text = "☆", category = SymbolCategory.SYMBOL, useCount = 2))
         )
 
@@ -45,7 +46,7 @@ class SumireFullBackupCodecTest {
             version = SumireFullBackupBundle.CURRENT_VERSION,
             exportedAtEpochMs = 1_700_000_000_000L,
             userDictionary = listOf(UserDictionaryBackupItem("すみれ", "Sumire", "名詞")),
-            userTemplates = listOf(UserTemplateBackupItem("めーる", "test@example.com", "連絡先")),
+            userTemplates = listOf(UserTemplateBackupItem("めーる", "test@example.com", "連絡先", 1_700_000_000_123L)),
             learnedWords = listOf(LearnedWordBackupItem("きょう", "今日", 5, 1_700_000_000_000L)),
             learnedBigrams = listOf(LearnedBigramBackupItem("今日", "は", 3, 1_700_000_000_000L)),
             candidateOrderOverrides = listOf(
@@ -85,6 +86,7 @@ class SumireFullBackupCodecTest {
         assertEquals(originalSettings.spaceSwipeStepDp, restoredSettings.spaceSwipeStepDp, 0.01f)
         assertEquals(originalSettings.showVoiceInputButton, restoredSettings.showVoiceInputButton)
         assertEquals(originalSettings.oneHandedMode, restoredSettings.oneHandedMode)
+        assertEquals(originalSettings.showTemplatePasswordsByDefault, restoredSettings.showTemplatePasswordsByDefault)
         assertEquals(originalSettings.recentSymbols, restoredSettings.recentSymbols)
     }
 

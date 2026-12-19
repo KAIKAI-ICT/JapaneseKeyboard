@@ -178,6 +178,7 @@ import com.kazumaproject.markdownhelperkeyboard.custom_extensions.tenkey.TenKeyT
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.touch.KeyHitBounds
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.touch.TouchOffsetResolver
 import com.kazumaproject.markdownhelperkeyboard.data.db.CustomKeySpec
+import com.kazumaproject.markdownhelperkeyboard.data.db.UserTemplateEntity
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.KeyboardInputMode
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.SumireSettings
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.TenKeyInputStyle
@@ -299,9 +300,15 @@ fun SumireKeyboardPanel(
     )
 
     var actionTargetCandidate by remember { mutableStateOf<Candidate?>(null) }
+    var pendingLongPressDelete by remember { mutableStateOf<PendingLongPressDelete?>(null) }
     LaunchedEffect(state.candidates, state.fullComposingDisplay) {
         if (actionTargetCandidate != null && state.candidates.isEmpty() && state.fullComposingDisplay.isEmpty()) {
             actionTargetCandidate = null
+        }
+    }
+    LaunchedEffect(state.isSymbolDrawerOpen) {
+        if (!state.isSymbolDrawerOpen) {
+            pendingLongPressDelete = null
         }
     }
 
@@ -430,6 +437,7 @@ fun SumireKeyboardPanel(
                 AnimatedVisibility(visible = state.isSymbolDrawerOpen) {
                     KeyboardUtilityDrawer(
                         state = state,
+                        settings = settings,
                         palette = palette,
                         onSelectTab = {
                             haptic()
@@ -455,13 +463,13 @@ fun SumireKeyboardPanel(
                             haptic()
                             controller.commitDirectText(it)
                         },
+                        onCommitTemplate = { tpl ->
+                            haptic()
+                            controller.commitTemplateItem(tpl)
+                        },
                         onCommitClipboard = {
                             haptic()
                             controller.commitClipboardItem(it)
-                        },
-                        onDeleteClipboard = {
-                            hapticStageEntry()
-                            controller.deleteClipboardItem(it)
                         },
                         onCaptureClipboardText = { clipText ->
                             haptic()
@@ -482,6 +490,10 @@ fun SumireKeyboardPanel(
                         onDeleteTemplate = { id ->
                             hapticStageEntry()
                             controller.deleteUserTemplate(id)
+                        },
+                        onRequestDeleteConfirm = { request ->
+                            hapticStageEntry()
+                            pendingLongPressDelete = request
                         },
                         onEditMoveCursor = { dx, dy, toStart, toEnd ->
                             haptic()
@@ -682,6 +694,26 @@ fun SumireKeyboardPanel(
                 }
             )
         }
+
+        val deleteTarget = pendingLongPressDelete
+        if (deleteTarget != null) {
+            LongPressDeleteConfirmOverlay(
+                target = deleteTarget,
+                palette = palette,
+                onConfirm = {
+                    hapticStrongDelete()
+                    when (deleteTarget) {
+                        is PendingLongPressDelete.Clipboard -> controller.deleteClipboardItem(deleteTarget.item)
+                        is PendingLongPressDelete.Template -> controller.deleteUserTemplate(deleteTarget.id)
+                        is PendingLongPressDelete.RecentSymbol -> controller.removeRecentSymbol(deleteTarget.text)
+                    }
+                    pendingLongPressDelete = null
+                },
+                onDismiss = {
+                    pendingLongPressDelete = null
+                }
+            )
+        }
     }
 }
 
@@ -753,6 +785,7 @@ private fun BoxScope.CandidateLongPressActionOverlay(
 ) {
     val isLearned = candidate.type == CANDIDATE_TYPE_LEARNED_DICTIONARY
     val canPin = !isLearned && candidate.type != CANDIDATE_TYPE_PARTIAL
+    var confirmingDelete by remember(candidate) { mutableStateOf(false) }
     Box(
         modifier = Modifier
             .matchParentSize()
@@ -786,20 +819,25 @@ private fun BoxScope.CandidateLongPressActionOverlay(
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center
                 )
-                val subtitle = buildString {
-                    candidate.yomi?.takeIf { it.isNotBlank() }?.let { append("よみ: $it") }
-                    if (isLearned) {
-                        if (isNotEmpty()) append(" ・ ")
-                        append("学習済み候補")
+                val subtitle = if (confirmingDelete) {
+                    "学習履歴から削除しますか？"
+                } else {
+                    buildString {
+                        candidate.yomi?.takeIf { it.isNotBlank() }?.let { append("よみ: $it") }
+                        if (isLearned) {
+                            if (isNotEmpty()) append(" ・ ")
+                            append("学習済み候補")
+                        }
                     }
                 }
                 if (subtitle.isNotEmpty()) {
                     Text(
                         text = subtitle,
                         fontSize = 12.sp,
-                        color = palette.subText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        color = if (confirmingDelete) Color(0xFFD32F2F) else palette.subText,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
                     )
                 }
 
@@ -807,83 +845,231 @@ private fun BoxScope.CandidateLongPressActionOverlay(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Surface(
-                        color = palette.accentBg,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .clickable(onClick = onCommit)
-                            .testTag("candidate_action_commit")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = "確定",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = palette.accentText
-                            )
-                        }
-                    }
-
-                    if (isLearned) {
+                    if (confirmingDelete) {
                         Surface(
-                            color = palette.specialKeyBg,
+                            color = Color(0xFFD32F2F),
                             shape = RoundedCornerShape(10.dp),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFD32F2F).copy(alpha = 0.65f)),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
                                 .clickable(onClick = onDeleteLearned)
-                                .testTag("candidate_action_delete_learned")
+                                .testTag("candidate_action_delete_learned_confirm")
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Text(
-                                    text = "学習から削除",
+                                    text = "削除する",
                                     fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color(0xFFD32F2F)
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
                                 )
                             }
                         }
-                    } else if (canPin) {
+
                         Surface(
-                            color = palette.specialKeyBg,
+                            color = palette.keyBg,
                             shape = RoundedCornerShape(10.dp),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, palette.border),
+                            border = androidx.compose.foundation.BorderStroke(0.8.dp, palette.border),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
-                                .clickable(onClick = onPinCandidate)
-                                .testTag("candidate_action_pin")
+                                .clickable { confirmingDelete = false }
+                                .testTag("candidate_action_delete_learned_cancel")
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Text(
-                                    text = "先頭に固定",
+                                    text = "キャンセル",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = palette.subText
+                                )
+                            }
+                        }
+                    } else {
+                        Surface(
+                            color = palette.accentBg,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .clickable(onClick = onCommit)
+                                .testTag("candidate_action_commit")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "確定",
                                     fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = palette.keyText
+                                    fontWeight = FontWeight.Bold,
+                                    color = palette.accentText
+                                )
+                            }
+                        }
+
+                        if (isLearned) {
+                            Surface(
+                                color = palette.specialKeyBg,
+                                shape = RoundedCornerShape(10.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFD32F2F).copy(alpha = 0.65f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .clickable { confirmingDelete = true }
+                                    .testTag("candidate_action_delete_learned")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "学習から削除",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color(0xFFD32F2F)
+                                    )
+                                }
+                            }
+                        } else if (canPin) {
+                            Surface(
+                                color = palette.specialKeyBg,
+                                shape = RoundedCornerShape(10.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, palette.border),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .clickable(onClick = onPinCandidate)
+                                    .testTag("candidate_action_pin")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "先頭に固定",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = palette.keyText
+                                    )
+                                }
+                            }
+                        }
+
+                        Surface(
+                            color = palette.keyBg,
+                            shape = RoundedCornerShape(10.dp),
+                            border = androidx.compose.foundation.BorderStroke(0.8.dp, palette.border),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .clickable(onClick = onDismiss)
+                                .testTag("candidate_action_cancel")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "閉じる",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = palette.subText
                                 )
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
 
+private sealed interface PendingLongPressDelete {
+    data class Clipboard(val item: ClipboardHistoryItem) : PendingLongPressDelete
+    data class Template(val id: Long, val label: String, val preview: String) : PendingLongPressDelete
+    data class RecentSymbol(val text: String) : PendingLongPressDelete
+}
+
+@Composable
+private fun BoxScope.LongPressDeleteConfirmOverlay(
+    target: PendingLongPressDelete,
+    palette: KeyboardSkinPalette,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val (title, preview) = when (target) {
+        is PendingLongPressDelete.Clipboard ->
+            "クリップボード履歴から削除しますか？" to target.item.preview
+        is PendingLongPressDelete.Template ->
+            "定型文を削除しますか？" to "${target.label}: ${target.preview}"
+        is PendingLongPressDelete.RecentSymbol ->
+            "最近の履歴から削除しますか？" to target.text
+    }
+    Box(
+        modifier = Modifier
+            .matchParentSize()
+            .zIndex(50f)
+            .background(Color.Black.copy(alpha = 0.45f))
+            .clickable(onClick = onDismiss)
+            .testTag("long_press_delete_confirm_overlay"),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            color = palette.candidateBarBg,
+            shape = RoundedCornerShape(16.dp),
+            shadowElevation = 10.dp,
+            border = androidx.compose.foundation.BorderStroke(1.dp, palette.border),
+            modifier = Modifier
+                .padding(horizontal = 24.dp)
+                .widthIn(min = 240.dp, max = 340.dp)
+                .clickable(enabled = false, onClick = {})
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = title,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.keyText,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = preview,
+                    fontSize = 13.sp,
+                    color = palette.subText,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Surface(
                         color = palette.keyBg,
                         shape = RoundedCornerShape(10.dp),
                         border = androidx.compose.foundation.BorderStroke(0.8.dp, palette.border),
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
+                            .weight(1f)
+                            .height(48.dp)
                             .clickable(onClick = onDismiss)
-                            .testTag("candidate_action_cancel")
+                            .testTag("long_press_delete_cancel_button")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Text(
-                                text = "閉じる",
+                                text = "キャンセル",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = palette.subText
+                            )
+                        }
+                    }
+                    Surface(
+                        color = Color(0xFFD32F2F),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .clickable(onClick = onConfirm)
+                            .testTag("long_press_delete_confirm_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "削除する",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
                             )
                         }
                     }
@@ -4951,6 +5137,7 @@ private fun readSystemClipboardPlainText(context: Context): String {
 @Composable
 private fun KeyboardUtilityDrawer(
     state: KeyboardUiState,
+    settings: SumireSettings,
     palette: KeyboardSkinPalette,
     onSelectTab: (DrawerTab) -> Unit,
     onClose: () -> Unit,
@@ -4958,13 +5145,14 @@ private fun KeyboardUtilityDrawer(
     onRemoveRecent: (String) -> Unit,
     onClearRecent: () -> Unit,
     onCommitText: (String) -> Unit,
+    onCommitTemplate: (UserTemplateEntity) -> Unit,
     onCommitClipboard: (ClipboardHistoryItem) -> Unit,
-    onDeleteClipboard: (ClipboardHistoryItem) -> Unit,
     onCaptureClipboardText: (String) -> Unit,
     onRegisterSnippet: (QuickSnippetCategory, String) -> Boolean,
     onRegisterSnippetFromClipboardItem: (QuickSnippetCategory, ClipboardHistoryItem) -> Unit,
     onStartSnippetDraft: (QuickSnippetCategory) -> Unit,
     onDeleteTemplate: (Long) -> Unit,
+    onRequestDeleteConfirm: (PendingLongPressDelete) -> Unit,
     onEditMoveCursor: (dx: Int, dy: Int, toStart: Boolean, toEnd: Boolean) -> Unit,
     onToggleEditSelection: () -> Unit,
     onEditSelectAll: () -> Unit,
@@ -4990,8 +5178,45 @@ private fun KeyboardUtilityDrawer(
     var isEditingTemplates by remember { mutableStateOf(false) }
     var isAddingTemplate by remember { mutableStateOf(false) }
     var selectedSnippetCategory by remember { mutableStateOf(QuickSnippetCategory.EMAIL) }
-    var revealedTemplateIds by remember { mutableStateOf(setOf<Long>()) }
+    var selectedTemplateCategory by remember { mutableStateOf<QuickSnippetCategory?>(null) }
+    var templateVisibilityOverrides by remember(settings.showTemplatePasswordsByDefault) {
+        mutableStateOf<Map<Long, Boolean>>(emptyMap())
+    }
     var drawerFeedback by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(state.isSymbolDrawerOpen) {
+        if (!state.isSymbolDrawerOpen) {
+            selectedTemplateCategory = null
+            isEditingTemplates = false
+            isAddingTemplate = false
+        }
+    }
+
+    val sortedTemplates = remember(state.userTemplates) {
+        QuickSnippetSpec.sortByRecentUsage(
+            items = state.userTemplates,
+            lastUsedAt = { it.lastUsedAt },
+            createdAt = { it.createdAt },
+            id = { it.id }
+        )
+    }
+    val templateCategories = remember(sortedTemplates) {
+        QuickSnippetSpec.availableCategories(
+            items = sortedTemplates,
+            label = { it.label },
+            reading = { it.reading }
+        )
+    }
+    val activeTemplateCategory = selectedTemplateCategory?.takeIf { it in templateCategories }
+    val displayedTemplates = remember(sortedTemplates, activeTemplateCategory) {
+        if (activeTemplateCategory == null) {
+            sortedTemplates
+        } else {
+            sortedTemplates.filter {
+                QuickSnippetSpec.resolveCategory(it.label, it.reading) == activeTemplateCategory
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -5032,6 +5257,9 @@ private fun KeyboardUtilityDrawer(
                                     isEditingRecent = false
                                     isEditingTemplates = false
                                     isAddingTemplate = false
+                                    if (tab == DrawerTab.TEMPLATES) {
+                                        selectedTemplateCategory = null
+                                    }
                                     drawerFeedback = null
                                     onSelectTab(tab)
                                 }
@@ -5210,8 +5438,9 @@ private fun KeyboardUtilityDrawer(
                         text = when {
                             drawerFeedback != null -> drawerFeedback!!
                             isAddingTemplate -> "種別を選んで定型文を登録"
-                            state.userTemplates.isEmpty() -> "メール・PWなどよく使う文を保存"
-                            else -> "登録済み定型文 (${state.userTemplates.size}件)"
+                            sortedTemplates.isEmpty() -> "メール・PWなどよく使う文を保存"
+                            activeTemplateCategory == null -> "最近使った順 (${displayedTemplates.size}件)"
+                            else -> "${activeTemplateCategory.label} (${displayedTemplates.size}件)"
                         },
                         fontSize = 11.sp,
                         color = if (drawerFeedback != null) palette.accentBg else palette.subText,
@@ -5220,7 +5449,7 @@ private fun KeyboardUtilityDrawer(
                         modifier = Modifier.weight(1f)
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (!isAddingTemplate && state.userTemplates.isNotEmpty()) {
+                        if (!isAddingTemplate && sortedTemplates.isNotEmpty()) {
                             Surface(
                                 color = if (isEditingTemplates) palette.accentBg else palette.specialKeyBg,
                                 shape = RoundedCornerShape(12.dp),
@@ -5278,6 +5507,72 @@ private fun KeyboardUtilityDrawer(
                                     fontWeight = FontWeight.Bold,
                                     color = if (isAddingTemplate) palette.keyText else palette.accentText
                                 )
+                            }
+                        }
+                    }
+                }
+                if (!isAddingTemplate && sortedTemplates.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(26.dp)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val recentSelected = activeTemplateCategory == null
+                        Surface(
+                            color = if (recentSelected) palette.accentBg.copy(alpha = 0.20f) else palette.specialKeyBg,
+                            shape = RoundedCornerShape(14.dp),
+                            border = androidx.compose.foundation.BorderStroke(
+                                0.8.dp,
+                                if (recentSelected) palette.accentBg else palette.border
+                            ),
+                            modifier = Modifier
+                                .height(24.dp)
+                                .clickable { selectedTemplateCategory = null }
+                                .testTag("drawer_template_tab_recent")
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "最近使った",
+                                    fontSize = 11.sp,
+                                    fontWeight = if (recentSelected) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (recentSelected) palette.accentBg else palette.keyText,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                        templateCategories.forEach { category ->
+                            val selected = activeTemplateCategory == category
+                            Surface(
+                                color = if (selected) palette.accentBg.copy(alpha = 0.20f) else palette.specialKeyBg,
+                                shape = RoundedCornerShape(14.dp),
+                                border = androidx.compose.foundation.BorderStroke(
+                                    0.8.dp,
+                                    if (selected) palette.accentBg else palette.border
+                                ),
+                                modifier = Modifier
+                                    .height(24.dp)
+                                    .clickable { selectedTemplateCategory = category }
+                                    .testTag("drawer_template_tab_${category.id}")
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 10.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = category.label,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (selected) palette.accentBg else palette.keyText,
+                                        maxLines = 1
+                                    )
+                                }
                             }
                         }
                     }
@@ -5355,7 +5650,10 @@ private fun KeyboardUtilityDrawer(
                         isEditing = isEditingRecent,
                         palette = palette,
                         onCommitSymbol = onCommitSymbol,
-                        onRemoveRecent = onRemoveRecent
+                        onRemoveRecent = onRemoveRecent,
+                        onRequestLongRemoveRecent = { text ->
+                            onRequestDeleteConfirm(PendingLongPressDelete.RecentSymbol(text))
+                        }
                     )
                 }
 
@@ -5557,7 +5855,7 @@ private fun KeyboardUtilityDrawer(
                                 }
                             }
                         }
-                    } else if (state.userTemplates.isEmpty()) {
+                    } else if (sortedTemplates.isEmpty()) {
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -5610,9 +5908,12 @@ private fun KeyboardUtilityDrawer(
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            items(state.userTemplates, key = { it.id }) { tpl ->
+                            items(displayedTemplates, key = { it.id }) { tpl ->
                                 val sensitive = QuickSnippetSpec.isSensitiveSnippet(tpl.label, tpl.reading)
-                                val revealed = tpl.id in revealedTemplateIds
+                                val revealed = QuickSnippetSpec.isSensitiveRevealed(
+                                    defaultShowPasswords = settings.showTemplatePasswordsByDefault,
+                                    perItemOverride = templateVisibilityOverrides[tpl.id]
+                                )
                                 val badgeText = QuickSnippetSpec.displayBadge(tpl.label, tpl.reading)
                                 val preview = QuickSnippetSpec.previewContent(
                                     content = tpl.content,
@@ -5633,11 +5934,17 @@ private fun KeyboardUtilityDrawer(
                                                 if (isEditingTemplates) {
                                                     onDeleteTemplate(tpl.id)
                                                 } else {
-                                                    onCommitText(tpl.content)
+                                                    onCommitTemplate(tpl)
                                                 }
                                             },
                                             onLongClick = {
-                                                onDeleteTemplate(tpl.id)
+                                                onRequestDeleteConfirm(
+                                                    PendingLongPressDelete.Template(
+                                                        id = tpl.id,
+                                                        label = badgeText,
+                                                        preview = preview
+                                                    )
+                                                )
                                             }
                                         )
                                         .padding(horizontal = 8.dp, vertical = 6.dp)
@@ -5702,11 +6009,8 @@ private fun KeyboardUtilityDrawer(
                                                         .size(22.dp)
                                                         .clip(CircleShape)
                                                         .clickable {
-                                                            revealedTemplateIds = if (revealed) {
-                                                                revealedTemplateIds - tpl.id
-                                                            } else {
-                                                                revealedTemplateIds + tpl.id
-                                                            }
+                                                            templateVisibilityOverrides =
+                                                                templateVisibilityOverrides + (tpl.id to !revealed)
                                                         }
                                                         .testTag("drawer_template_reveal_${tpl.id}"),
                                                     contentAlignment = Alignment.Center
@@ -5762,7 +6066,9 @@ private fun KeyboardUtilityDrawer(
                                         .clip(RoundedCornerShape(8.dp))
                                         .combinedClickable(
                                             onClick = { onCommitClipboard(item) },
-                                            onLongClick = { onDeleteClipboard(item) }
+                                            onLongClick = {
+                                                onRequestDeleteConfirm(PendingLongPressDelete.Clipboard(item))
+                                            }
                                         )
                                         .testTag("drawer_clipboard_item_${item.id}")
                                 ) {
@@ -5986,7 +6292,8 @@ private fun RecentSymbolGrid(
     isEditing: Boolean,
     palette: KeyboardSkinPalette,
     onCommitSymbol: (String, SymbolCategory) -> Unit,
-    onRemoveRecent: (String) -> Unit
+    onRemoveRecent: (String) -> Unit,
+    onRequestLongRemoveRecent: (String) -> Unit
 ) {
     if (items.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -6029,7 +6336,7 @@ private fun RecentSymbolGrid(
                             if (isEditing) onRemoveRecent(entry.text)
                             else onCommitSymbol(entry.text, entry.category)
                         },
-                        onLongClick = { onRemoveRecent(entry.text) }
+                        onLongClick = { onRequestLongRemoveRecent(entry.text) }
                     )
                     .padding(horizontal = if (isWide) 8.dp else 2.dp),
                 contentAlignment = Alignment.Center

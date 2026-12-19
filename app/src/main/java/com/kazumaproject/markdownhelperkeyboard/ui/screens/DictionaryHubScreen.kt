@@ -3,6 +3,7 @@ package com.kazumaproject.markdownhelperkeyboard.ui.screens
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -32,6 +34,8 @@ import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.SortByAlpha
 import androidx.compose.material.icons.automirrored.filled.TextSnippet
 import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
@@ -66,6 +70,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kazumaproject.markdownhelperkeyboard.candidate_order.model.CandidateOrderScope
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.snippet.QuickSnippetCategory
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.snippet.QuickSnippetSpec
 import com.kazumaproject.markdownhelperkeyboard.ui.SumireViewModel
 import com.kazumaproject.markdownhelperkeyboard.ui.theme.SumireMonoFont
 import kotlinx.coroutines.launch
@@ -296,6 +302,37 @@ private fun UserTemplatesTab(viewModel: SumireViewModel) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val templates by viewModel.userTemplates.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    var selectedCategory by remember { mutableStateOf<QuickSnippetCategory?>(null) }
+    var visibilityOverrides by remember(settings.showTemplatePasswordsByDefault) {
+        mutableStateOf<Map<Long, Boolean>>(emptyMap())
+    }
+
+    val sortedTemplates = remember(templates) {
+        QuickSnippetSpec.sortByRecentUsage(
+            items = templates,
+            lastUsedAt = { it.lastUsedAt },
+            createdAt = { it.createdAt },
+            id = { it.id }
+        )
+    }
+    val categories = remember(sortedTemplates) {
+        QuickSnippetSpec.availableCategories(
+            items = sortedTemplates,
+            label = { it.label },
+            reading = { it.reading }
+        )
+    }
+    val activeCategory = selectedCategory?.takeIf { it in categories }
+    val displayedTemplates = remember(sortedTemplates, activeCategory) {
+        if (activeCategory == null) {
+            sortedTemplates
+        } else {
+            sortedTemplates.filter {
+                QuickSnippetSpec.resolveCategory(it.label, it.reading) == activeCategory
+            }
+        }
+    }
 
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) {
@@ -341,7 +378,32 @@ private fun UserTemplatesTab(viewModel: SumireViewModel) {
             }
         }
 
-        if (templates.isEmpty()) {
+        if (sortedTemplates.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = activeCategory == null,
+                    onClick = { selectedCategory = null },
+                    label = { Text("最近使った") },
+                    modifier = Modifier.testTag("hub_template_tab_recent")
+                )
+                categories.forEach { category ->
+                    FilterChip(
+                        selected = activeCategory == category,
+                        onClick = { selectedCategory = category },
+                        label = { Text(category.label) },
+                        modifier = Modifier.testTag("hub_template_tab_${category.id}")
+                    )
+                }
+            }
+        }
+
+        if (sortedTemplates.isEmpty()) {
             EmptyStateCard(
                 icon = Icons.AutoMirrored.Filled.TextSnippet,
                 title = "定型文（スニペット）はまだありません",
@@ -352,7 +414,17 @@ private fun UserTemplatesTab(viewModel: SumireViewModel) {
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(bottom = 84.dp)
             ) {
-                items(templates, key = { it.id }) { tpl ->
+                items(displayedTemplates, key = { it.id }) { tpl ->
+                    val sensitive = QuickSnippetSpec.isSensitiveSnippet(tpl.label, tpl.reading)
+                    val revealed = QuickSnippetSpec.isSensitiveRevealed(
+                        defaultShowPasswords = settings.showTemplatePasswordsByDefault,
+                        perItemOverride = visibilityOverrides[tpl.id]
+                    )
+                    val displayContent = QuickSnippetSpec.previewContent(
+                        content = tpl.content,
+                        sensitive = sensitive,
+                        revealed = revealed
+                    )
                     ElevatedCard(
                         colors = CardDefaults.elevatedCardColors(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerLow
@@ -384,11 +456,24 @@ private fun UserTemplatesTab(viewModel: SumireViewModel) {
                                     }
                                 }
                                 Text(
-                                    text = tpl.content,
+                                    text = displayContent,
                                     style = MaterialTheme.typography.bodyMedium,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                            }
+                            if (sensitive) {
+                                IconButton(
+                                    onClick = {
+                                        visibilityOverrides = visibilityOverrides + (tpl.id to !revealed)
+                                    },
+                                    modifier = Modifier.testTag("hub_template_reveal_${tpl.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = if (revealed) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                        contentDescription = if (revealed) "Hide password" else "Show password"
+                                    )
+                                }
                             }
                             IconButton(onClick = { viewModel.deleteTemplate(tpl.id) }) {
                                 Icon(Icons.Default.Delete, contentDescription = "Delete template")

@@ -9,6 +9,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_KANA_LITERAL
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_KATAKANA
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_PARTIAL
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_USER_TEMPLATE
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.JapaneseConversionEngine
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.RomajiConverter
@@ -1112,6 +1113,14 @@ class KeyboardController(
                 )
             }
         }
+        if (candidate.type == CANDIDATE_TYPE_USER_TEMPLATE && commit.isNotEmpty()) {
+            val tplReading = candidate.yomi?.takeIf { it.isNotBlank() } ?: learnedReading
+            if (tplReading.isNotEmpty()) {
+                scope.launch {
+                    repository.markTemplateUsedByContent(tplReading, commit)
+                }
+            }
+        }
         if (currentSettings.enableLearning && learnedReading.isNotEmpty() && commit.isNotEmpty()) {
             val prevWord = previousWordForBigram
             scope.launch {
@@ -1178,6 +1187,14 @@ class KeyboardController(
         scope.launch {
             val full = repository.readClipboardText(item)
             commitDirectText(full)
+        }
+    }
+
+    fun commitTemplateItem(template: UserTemplateEntity) {
+        if (template.content.isEmpty()) return
+        commitDirectText(template.content)
+        scope.launch {
+            repository.markTemplateUsed(template.id)
         }
     }
 
