@@ -997,6 +997,14 @@ fun SettingsScreen(
                 )
                 HorizontalDivider()
                 SettingSwitchRow(
+                    title = "定型文のパスワードをデフォルトで表示",
+                    subtitle = "OFF で「••••••••」マスク表示（定型文一覧の目アイコンで個別に表示切替可）",
+                    checked = settings.showTemplatePasswordsByDefault,
+                    testTag = "switch_show_template_passwords",
+                    onCheckedChange = { viewModel.setBoolSetting("show_template_passwords", it) }
+                )
+                HorizontalDivider()
+                SettingSwitchRow(
                     title = "絵文字・顔文字・ことわざ候補",
                     subtitle = "分類辞書による関連シンボル提案",
                     checked = settings.enableEmojiAndKaomoji,

@@ -75,6 +75,87 @@ object QuickSnippetSpec {
         }
     }
 
+    fun resolveCategory(label: String, reading: String): QuickSnippetCategory {
+        val trimmedLabel = label.trim()
+        val trimmedReading = reading.trim()
+
+        QuickSnippetCategory.entries.firstOrNull { cat ->
+            trimmedLabel.equals(cat.label, ignoreCase = true)
+        }?.let { return it }
+
+        if (isSensitiveSnippet(trimmedLabel, trimmedReading)) {
+            return QuickSnippetCategory.PASSWORD
+        }
+
+        val combined = "$trimmedLabel $trimmedReading".lowercase()
+        return when {
+            combined.contains("メール") ||
+                combined.contains("めーる") ||
+                combined.contains("email") ||
+                combined.contains("e-mail") ||
+                combined.contains("mail") -> QuickSnippetCategory.EMAIL
+
+            combined.contains("住所") ||
+                combined.contains("じゅうしょ") ||
+                combined.contains("address") ||
+                combined.contains("自宅") ||
+                combined.contains("郵便") -> QuickSnippetCategory.ADDRESS
+
+            combined.contains("電話") ||
+                combined.contains("でんわ") ||
+                combined.contains("phone") ||
+                combined.contains("携帯") ||
+                Regex("""\btel\b""").containsMatchIn(combined) -> QuickSnippetCategory.PHONE
+
+            combined.contains("あいでぃ") ||
+                combined.contains("アカウント") ||
+                combined.contains("account") ||
+                combined.contains("ユーザー") ||
+                combined.contains("user") ||
+                Regex("""(^|[^a-z0-9])id([^a-z0-9]|$)""").containsMatchIn(combined) ->
+                QuickSnippetCategory.ACCOUNT_ID
+
+            combined.contains("あいさつ") ||
+                combined.contains("挨拶") ||
+                combined.contains("greeting") ||
+                combined.contains("お世話") ||
+                combined.contains("お礼") -> QuickSnippetCategory.GREETING
+
+            else -> QuickSnippetCategory.entries.firstOrNull { cat ->
+                trimmedReading.equals(cat.defaultReading, ignoreCase = true)
+            } ?: QuickSnippetCategory.PHRASE
+        }
+    }
+
+    fun <T> sortByRecentUsage(
+        items: List<T>,
+        lastUsedAt: (T) -> Long,
+        createdAt: (T) -> Long,
+        id: (T) -> Long = { 0L }
+    ): List<T> {
+        return items.sortedWith(
+            compareByDescending<T> { lastUsedAt(it) }
+                .thenByDescending { createdAt(it) }
+                .thenByDescending { id(it) }
+        )
+    }
+
+    fun <T> availableCategories(
+        items: List<T>,
+        label: (T) -> String,
+        reading: (T) -> String
+    ): List<QuickSnippetCategory> {
+        val present = items.mapTo(HashSet()) { item ->
+            resolveCategory(label(item), reading(item))
+        }
+        return QuickSnippetCategory.entries.filter { it in present }
+    }
+
+    fun isSensitiveRevealed(
+        defaultShowPasswords: Boolean,
+        perItemOverride: Boolean?
+    ): Boolean = perItemOverride ?: defaultShowPasswords
+
     fun previewContent(
         content: String,
         sensitive: Boolean,

@@ -62,19 +62,26 @@ data class UserTemplateEntity(
     val reading: String,
     val content: String,
     val label: String = "",
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val lastUsedAt: Long = 0L
 )
 
 @Dao
 interface UserTemplateDao {
-    @Query("SELECT * FROM user_templates ORDER BY reading ASC, createdAt DESC")
+    @Query("SELECT * FROM user_templates ORDER BY lastUsedAt DESC, createdAt DESC, id DESC")
     fun observeAll(): Flow<List<UserTemplateEntity>>
 
-    @Query("SELECT * FROM user_templates ORDER BY reading ASC")
+    @Query("SELECT * FROM user_templates ORDER BY lastUsedAt DESC, createdAt DESC, id DESC")
     suspend fun getAll(): List<UserTemplateEntity>
 
-    @Query("SELECT * FROM user_templates WHERE reading = :reading ORDER BY createdAt DESC")
+    @Query("SELECT * FROM user_templates WHERE reading = :reading ORDER BY lastUsedAt DESC, createdAt DESC, id DESC")
     suspend fun findExact(reading: String): List<UserTemplateEntity>
+
+    @Query("UPDATE user_templates SET lastUsedAt = :timestamp WHERE id = :id")
+    suspend fun markUsed(id: Long, timestamp: Long = System.currentTimeMillis())
+
+    @Query("UPDATE user_templates SET lastUsedAt = :timestamp WHERE reading = :reading AND content = :content")
+    suspend fun markUsedByContent(reading: String, content: String, timestamp: Long = System.currentTimeMillis())
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entity: UserTemplateEntity): Long

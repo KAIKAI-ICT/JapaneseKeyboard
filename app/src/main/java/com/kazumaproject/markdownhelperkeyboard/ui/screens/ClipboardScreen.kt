@@ -82,6 +82,7 @@ fun ClipboardScreen(
     var showAddDialog by remember { mutableStateOf(false) }
     var showClearDialog by remember { mutableStateOf(false) }
     var editingItem by remember { mutableStateOf<Pair<ClipboardHistoryItem, String>?>(null) }
+    var pendingDeleteItem by remember { mutableStateOf<ClipboardHistoryItem?>(null) }
 
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) {
@@ -197,7 +198,8 @@ fun ClipboardScreen(
                         ClipboardHistoryCard(
                             item = item,
                             viewModel = viewModel,
-                            onEdit = { fullText -> editingItem = item to fullText }
+                            onEdit = { fullText -> editingItem = item to fullText },
+                            onRequestDelete = { pendingDeleteItem = item }
                         )
                     }
                 }
@@ -247,6 +249,32 @@ fun ClipboardScreen(
             }
         )
     }
+
+    pendingDeleteItem?.let { item ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteItem = null },
+            title = { Text("履歴を削除しますか？") },
+            text = {
+                Text(
+                    text = item.preview,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.deleteClipboardItem(item)
+                        viewModel.showMessage("クリップボード履歴から1件削除しました")
+                        pendingDeleteItem = null
+                    }
+                ) { Text("削除") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteItem = null }) { Text("キャンセル") }
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -254,7 +282,8 @@ fun ClipboardScreen(
 private fun ClipboardHistoryCard(
     item: ClipboardHistoryItem,
     viewModel: SumireViewModel,
-    onEdit: (String) -> Unit
+    onEdit: (String) -> Unit,
+    onRequestDelete: () -> Unit
 ) {
     val view = LocalView.current
     var fullText by remember(item.id, item.contentPath) { mutableStateOf(item.preview) }
@@ -280,8 +309,7 @@ private fun ClipboardHistoryCard(
                 onClick = { viewModel.copyToSystemClipboard(fullText, saveToHistory = false) },
                 onLongClick = {
                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    viewModel.deleteClipboardItem(item)
-                    viewModel.showMessage("クリップボード履歴から1件削除しました")
+                    onRequestDelete()
                 }
             )
             .testTag("clipboard_history_card_${item.id}")
