@@ -30,6 +30,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.util.concurrent.ConcurrentHashMap
 
 @Serializable
 data class UserDictionaryBackupItem(
@@ -73,6 +74,44 @@ class SumireRepository(
 ) {
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
 
+    // Bounded in-memory caches for conversion hot-path lookups; cleared on any write to each table.
+    private val userWordsPrefixCache = ConcurrentHashMap<String, List<UserDictionaryEntity>>()
+    private val userWordsContainedCache = ConcurrentHashMap<String, List<UserDictionaryEntity>>()
+    private val templatesExactCache = ConcurrentHashMap<String, List<UserTemplateEntity>>()
+    private val learnedPrefixCache = ConcurrentHashMap<String, List<LearnedWordEntity>>()
+    private val learnedContainedCache = ConcurrentHashMap<String, List<LearnedWordEntity>>()
+    private val bigramNextWordsCache = ConcurrentHashMap<String, List<String>>()
+    private val candidateOrderCache = ConcurrentHashMap<String, Map<String, Int>>()
+
+    private fun <K : Any, V : Any> cachePutBounded(cache: ConcurrentHashMap<K, V>, key: K, value: V) {
+        if (cache.size >= MAX_QUERY_CACHE_SIZE) {
+            cache.clear()
+        }
+        cache[key] = value
+    }
+
+    private fun invalidateUserDictionaryCaches() {
+        userWordsPrefixCache.clear()
+        userWordsContainedCache.clear()
+    }
+
+    private fun invalidateTemplateCaches() {
+        templatesExactCache.clear()
+    }
+
+    private fun invalidateLearnedWordCaches() {
+        learnedPrefixCache.clear()
+        learnedContainedCache.clear()
+    }
+
+    private fun invalidateBigramCaches() {
+        bigramNextWordsCache.clear()
+    }
+
+    private fun invalidateCandidateOrderCaches() {
+        candidateOrderCache.clear()
+    }
+
     val userDictionaryFlow: Flow<List<UserDictionaryEntity>> = db.userDictionaryDao().observeAll()
     val userTemplatesFlow: Flow<List<UserTemplateEntity>> = db.userTemplateDao().observeAll()
         .map { list -> list.map(::decryptTemplateIfNeeded) }
@@ -102,15 +141,29 @@ class SumireRepository(
         db.userDictionaryDao().insert(
             UserDictionaryEntity(reading = trimmedReading, word = trimmedWord, pos = pos.ifBlank { "名詞" })
         )
+        invalidateUserDictionaryCaches()
     }
 
-    suspend fun deleteUserWord(id: Long) = db.userDictionaryDao().deleteById(id)
+    suspend fun deleteUserWord(id: Long) {
+        db.userDictionaryDao().deleteById(id)
+        invalidateUserDictionaryCaches()
+    }
 
-    suspend fun findUserWordsByPrefix(prefix: String): List<UserDictionaryEntity> =
-        if (prefix.isBlank()) emptyList() else db.userDictionaryDao().findByPrefix(prefix)
+    suspend fun findUserWordsByPrefix(prefix: String): List<UserDictionaryEntity> {
+        if (prefix.isBlank()) return emptyList()
+        userWordsPrefixCache[prefix]?.let { return it }
+        return db.userDictionaryDao().findByPrefix(prefix).also {
+            cachePutBounded(userWordsPrefixCache, prefix, it)
+        }
+    }
 
-    suspend fun findUserWordsContainedIn(input: String): List<UserDictionaryEntity> =
-        if (input.isBlank()) emptyList() else db.userDictionaryDao().findContainedIn(input)
+    suspend fun findUserWordsContainedIn(input: String): List<UserDictionaryEntity> {
+        if (input.isBlank()) return emptyList()
+        userWordsContainedCache[input]?.let { return it }
+        return db.userDictionaryDao().findContainedIn(input).also {
+            cachePutBounded(userWordsContainedCache, input, it)
+        }
+    }
 
     suspend fun exportUserDictionaryJson(): String = withContext(Dispatchers.IO) {
         val items = db.userDictionaryDao().getAll().map {
@@ -137,6 +190,7 @@ class SumireRepository(
                 )
             }
         db.userDictionaryDao().insertAll(entities)
+        invalidateUserDictionaryCaches()
         entities.size
     }
 
@@ -156,6 +210,7 @@ class SumireRepository(
             }
         if (entities.isNotEmpty()) {
             db.userDictionaryDao().insertAll(entities)
+            invalidateUserDictionaryCaches()
         }
         val duplicateSkipped = (parsed.entries.size - entities.size).coerceAtLeast(0)
         UserDictionaryImportReport(
@@ -186,9 +241,11 @@ class SumireRepository(
                 !SensitiveTemplateCipherCodec.isEncrypted(entity.content) &&
                 entity.content.isNotEmpty()
             ) {
-                val encrypted = templateCipher.encryptIfNeeded(entity.content)
-                if (encrypted != entity.content) {
-                    db.userTemplateDao().update(entity.copy(content = encrypted))
+                runCatching {
+                    val encrypted = templateCipher.encryptIfNeeded(entity.content)
+                    if (encrypted != entity.content) {
+                        db.userTemplateDao().update(entity.copy(content = encrypted))
+                    }
                 }
             }
         }
@@ -202,12 +259,17 @@ class SumireRepository(
         db.userTemplateDao().insert(
             UserTemplateEntity(reading = trimmedReading, content = storedContent, label = trimmedLabel)
         )
+        invalidateTemplateCaches()
     }
 
-    suspend fun deleteTemplate(id: Long) = db.userTemplateDao().deleteById(id)
+    suspend fun deleteTemplate(id: Long) {
+        db.userTemplateDao().deleteById(id)
+        invalidateTemplateCaches()
+    }
 
     suspend fun markTemplateUsed(id: Long) {
         db.userTemplateDao().markUsed(id, System.currentTimeMillis())
+        invalidateTemplateCaches()
     }
 
     suspend fun markTemplateUsedByContent(reading: String, content: String) {
@@ -221,11 +283,16 @@ class SumireRepository(
         } else {
             db.userTemplateDao().markUsedByContent(trimmedReading, content, now)
         }
+        invalidateTemplateCaches()
     }
 
-    suspend fun findTemplatesExact(reading: String): List<UserTemplateEntity> =
-        if (reading.isBlank()) emptyList()
-        else db.userTemplateDao().findExact(reading).map(::decryptTemplateIfNeeded)
+    suspend fun findTemplatesExact(reading: String): List<UserTemplateEntity> {
+        if (reading.isBlank()) return emptyList()
+        templatesExactCache[reading]?.let { return it }
+        return db.userTemplateDao().findExact(reading)
+            .map(::decryptTemplateIfNeeded)
+            .also { cachePutBounded(templatesExactCache, reading, it) }
+    }
 
     suspend fun exportTemplatesWithReport(includeSensitive: Boolean = false): ExportWithExclusionReport =
         withContext(Dispatchers.IO) {
@@ -278,64 +345,91 @@ class SumireRepository(
                 )
             }
         db.userTemplateDao().insertAll(entities)
+        invalidateTemplateCaches()
         entities.size
     }
 
     // --- Learned Words ---
     suspend fun recordLearnedSelection(reading: String, surface: String) {
         if (reading.isBlank() || surface.isBlank() || reading == surface) return
-        val existing = db.learnedWordDao().findExact(reading, surface)
         val now = System.currentTimeMillis()
-        if (existing != null) {
-            db.learnedWordDao().upsert(
-                existing.copy(usageCount = existing.usageCount + 1, lastUsedAt = now)
-            )
-        } else {
-            db.learnedWordDao().upsert(
-                LearnedWordEntity(reading = reading, surface = surface, usageCount = 1, lastUsedAt = now)
-            )
+        db.withTransaction {
+            val existing = db.learnedWordDao().findExact(reading, surface)
+            if (existing != null) {
+                db.learnedWordDao().upsert(
+                    existing.copy(usageCount = existing.usageCount + 1, lastUsedAt = now)
+                )
+            } else {
+                db.learnedWordDao().upsert(
+                    LearnedWordEntity(reading = reading, surface = surface, usageCount = 1, lastUsedAt = now)
+                )
+            }
+        }
+        invalidateLearnedWordCaches()
+    }
+
+    suspend fun findLearnedWords(reading: String): List<LearnedWordEntity> {
+        if (reading.isBlank()) return emptyList()
+        learnedPrefixCache[reading]?.let { return it }
+        return db.learnedWordDao().findByPrefix(reading).also {
+            cachePutBounded(learnedPrefixCache, reading, it)
         }
     }
 
-    suspend fun findLearnedWords(reading: String): List<LearnedWordEntity> =
-        if (reading.isBlank()) emptyList() else db.learnedWordDao().findByPrefix(reading)
+    suspend fun findLearnedWordsContainedIn(input: String): List<LearnedWordEntity> {
+        if (input.isBlank()) return emptyList()
+        learnedContainedCache[input]?.let { return it }
+        return db.learnedWordDao().findContainedIn(input).also {
+            cachePutBounded(learnedContainedCache, input, it)
+        }
+    }
 
-    suspend fun findLearnedWordsContainedIn(input: String): List<LearnedWordEntity> =
-        if (input.isBlank()) emptyList() else db.learnedWordDao().findContainedIn(input)
-
-    suspend fun deleteLearnedWord(id: Long) = db.learnedWordDao().deleteById(id)
+    suspend fun deleteLearnedWord(id: Long) {
+        db.learnedWordDao().deleteById(id)
+        invalidateLearnedWordCaches()
+    }
 
     suspend fun deleteLearnedSelection(reading: String, surface: String): Boolean {
         if (reading.isBlank() || surface.isBlank()) return false
-        return db.learnedWordDao().deleteByReadingAndSurface(reading, surface) > 0
+        val deleted = db.learnedWordDao().deleteByReadingAndSurface(reading, surface) > 0
+        if (deleted) invalidateLearnedWordCaches()
+        return deleted
     }
 
     suspend fun clearLearnedWords() {
         db.learnedWordDao().deleteAll()
         db.learnedBigramDao().deleteAll()
+        invalidateLearnedWordCaches()
+        invalidateBigramCaches()
     }
 
     suspend fun recordBigram(previousWord: String, nextWord: String) {
         val prev = previousWord.trim()
         val next = nextWord.trim()
         if (prev.isEmpty() || next.isEmpty() || prev == next) return
-        val existing = db.learnedBigramDao().findExact(prev, next)
         val now = System.currentTimeMillis()
-        if (existing != null) {
-            db.learnedBigramDao().upsert(
-                existing.copy(usageCount = existing.usageCount + 1, lastUsedAt = now)
-            )
-        } else {
-            db.learnedBigramDao().upsert(
-                LearnedBigramEntity(previousWord = prev, nextWord = next, usageCount = 1, lastUsedAt = now)
-            )
+        db.withTransaction {
+            val existing = db.learnedBigramDao().findExact(prev, next)
+            if (existing != null) {
+                db.learnedBigramDao().upsert(
+                    existing.copy(usageCount = existing.usageCount + 1, lastUsedAt = now)
+                )
+            } else {
+                db.learnedBigramDao().upsert(
+                    LearnedBigramEntity(previousWord = prev, nextWord = next, usageCount = 1, lastUsedAt = now)
+                )
+            }
         }
+        invalidateBigramCaches()
     }
 
     suspend fun findLearnedBigramNextWords(previousWord: String): List<String> {
         val prev = previousWord.trim()
         if (prev.isEmpty()) return emptyList()
-        return db.learnedBigramDao().findNextWords(prev)
+        bigramNextWordsCache[prev]?.let { return it }
+        return db.learnedBigramDao().findNextWords(prev).also {
+            cachePutBounded(bigramNextWordsCache, prev, it)
+        }
     }
 
     // --- Candidate Order Overrides ---
@@ -358,19 +452,23 @@ class SumireRepository(
             )
         }
         db.candidateOrderOverrideDao().replaceForRule(cleanInput, scope.name, entities)
+        invalidateCandidateOrderCaches()
     }
 
     suspend fun deleteCandidateOrderRule(input: String, scope: CandidateOrderScope) {
         db.candidateOrderOverrideDao().deleteByRule(input, scope.name)
+        invalidateCandidateOrderCaches()
     }
 
     suspend fun findCandidateOrderOverrides(input: String): Map<String, Int> {
+        candidateOrderCache[input]?.let { return it }
         val exact = db.candidateOrderOverrideDao().findByRule(input, CandidateOrderScope.EXACT_INPUT.name)
         val lexical = db.candidateOrderOverrideDao().findByRule(input, CandidateOrderScope.LEXICAL_UNIT.name)
         val result = LinkedHashMap<String, Int>()
         (exact + lexical).forEach { entity ->
             result.putIfAbsent(entity.candidate, entity.rank)
         }
+        cachePutBounded(candidateOrderCache, input, result)
         return result
     }
 
@@ -382,7 +480,7 @@ class SumireRepository(
         rows: Int,
         keys: List<CustomKeySpec>,
         activate: Boolean = true
-    ): Long {
+    ): Long = db.withTransaction {
         val encoded = json.encodeToString(keys)
         val savedId = db.customKeyboardDao().insert(
             CustomKeyboardEntity(
@@ -398,7 +496,7 @@ class SumireRepository(
         if (activate) {
             db.customKeyboardDao().setActive(if (id > 0) id else savedId)
         }
-        return savedId
+        savedId
     }
 
     suspend fun activateCustomKeyboard(id: Long) = db.customKeyboardDao().setActive(id)
@@ -449,15 +547,30 @@ class SumireRepository(
         }
         val path = fileStore.saveText(text)
         val preview = trimmed.replace('\n', ' ').take(120)
-        db.clipboardHistoryDao().insert(
-            ClipboardHistoryItem(
-                itemType = ItemType.TEXT,
-                preview = preview,
-                contentPath = path,
-                timestamp = System.currentTimeMillis(),
-                isPinned = false
+        try {
+            db.clipboardHistoryDao().insert(
+                ClipboardHistoryItem(
+                    itemType = ItemType.TEXT,
+                    preview = preview,
+                    contentPath = path,
+                    timestamp = System.currentTimeMillis(),
+                    isPinned = false
+                )
             )
-        )
+        } catch (t: Throwable) {
+            fileStore.deleteFile(path)
+            throw t
+        }
+        pruneUnpinnedClipboardItems(maxUnpinnedItems = MAX_UNPINNED_CLIPBOARD_ITEMS)
+    }
+
+    private suspend fun pruneUnpinnedClipboardItems(maxUnpinnedItems: Int) {
+        val all = db.clipboardHistoryDao().getAllHistorySuspended()
+        val overflow = all.filter { !it.isPinned }.drop(maxUnpinnedItems)
+        overflow.forEach { item ->
+            db.clipboardHistoryDao().deleteById(item.id)
+            fileStore.deleteFile(item.contentPath)
+        }
     }
 
     suspend fun readClipboardText(item: ClipboardHistoryItem): String = withContext(Dispatchers.IO) {
@@ -467,15 +580,23 @@ class SumireRepository(
     }
 
     suspend fun updateClipboardText(item: ClipboardHistoryItem, newText: String) = withContext(Dispatchers.IO) {
-        fileStore.deleteFile(item.contentPath)
-        val path = fileStore.saveText(newText)
-        db.clipboardHistoryDao().update(
-            item.copy(
-                preview = newText.trim().replace('\n', ' ').take(120),
-                contentPath = path,
-                timestamp = System.currentTimeMillis()
+        val oldPath = item.contentPath
+        val newPath = fileStore.saveText(newText)
+        try {
+            db.clipboardHistoryDao().update(
+                item.copy(
+                    preview = newText.trim().replace('\n', ' ').take(120),
+                    contentPath = newPath,
+                    timestamp = System.currentTimeMillis()
+                )
             )
-        )
+        } catch (t: Throwable) {
+            fileStore.deleteFile(newPath)
+            throw t
+        }
+        if (oldPath != newPath) {
+            fileStore.deleteFile(oldPath)
+        }
     }
 
     suspend fun toggleClipboardPin(item: ClipboardHistoryItem) {
@@ -485,6 +606,13 @@ class SumireRepository(
     suspend fun deleteClipboardItem(item: ClipboardHistoryItem) = withContext(Dispatchers.IO) {
         fileStore.deleteFile(item.contentPath)
         db.clipboardHistoryDao().deleteById(item.id)
+    }
+
+    suspend fun clearUnpinnedClipboard(): Int = withContext(Dispatchers.IO) {
+        val unpinned = db.clipboardHistoryDao().getUnpinnedItems()
+        unpinned.forEach { fileStore.deleteFile(it.contentPath) }
+        db.clipboardHistoryDao().deleteUnpinned()
+        unpinned.size
     }
 
     suspend fun clearAllClipboard() = withContext(Dispatchers.IO) {
@@ -504,12 +632,11 @@ class SumireRepository(
                 )
             } else null
         }
-        com.google.gson.GsonBuilder().setPrettyPrinting().create().toJson(dtos)
+        json.encodeToString(dtos)
     }
 
     suspend fun importClipboardJson(raw: String): Int = withContext(Dispatchers.IO) {
-        val type = object : com.google.gson.reflect.TypeToken<List<ClipboardHistoryDto>>() {}.type
-        val list: List<ClipboardHistoryDto> = com.google.gson.Gson().fromJson(raw, type) ?: emptyList()
+        val list = json.decodeFromString<List<ClipboardHistoryDto>>(raw)
         var count = 0
         for (dto in list) {
             val content = dto.textData.orEmpty()
@@ -762,6 +889,12 @@ class SumireRepository(
             }
         }
 
+        invalidateUserDictionaryCaches()
+        invalidateTemplateCaches()
+        invalidateLearnedWordCaches()
+        invalidateBigramCaches()
+        invalidateCandidateOrderCaches()
+
         val settingsRestored = bundle.settingsSnapshot?.let { snapshot ->
             preferences.restoreSettings(SumireFullBackupCodec.snapshotToSettings(snapshot))
             true
@@ -776,5 +909,10 @@ class SumireRepository(
             customKeyboardsCount = customKeyboardsImported,
             settingsRestored = settingsRestored
         )
+    }
+
+    companion object {
+        const val MAX_UNPINNED_CLIPBOARD_ITEMS = 200
+        private const val MAX_QUERY_CACHE_SIZE = 256
     }
 }

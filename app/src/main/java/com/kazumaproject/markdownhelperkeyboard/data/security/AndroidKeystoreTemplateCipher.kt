@@ -25,15 +25,16 @@ class AndroidKeystoreTemplateCipher : TemplateContentCipher {
         if (plaintext.isEmpty() || SensitiveTemplateCipherCodec.isEncrypted(plaintext)) {
             return plaintext
         }
-        return runCatching {
+        return try {
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
             val iv = cipher.iv
             val ciphertext = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
             SensitiveTemplateCipherCodec.encodeEnvelope(iv, ciphertext)
-        }.onFailure {
-            Log.w(TAG, "Failed to encrypt sensitive template value", it)
-        }.getOrDefault(plaintext)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed to encrypt sensitive template value", t)
+            throw IllegalStateException("機密データの暗号化に失敗したため保存を中止しました", t)
+        }
     }
 
     override fun decryptIfNeeded(stored: String): String {

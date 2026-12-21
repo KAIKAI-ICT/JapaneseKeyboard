@@ -1266,6 +1266,14 @@ class KeyboardController(
         }
     }
 
+    fun toggleClipboardPin(item: ClipboardHistoryItem) {
+        scope.launch {
+            repository.toggleClipboardPin(item)
+            refreshDrawers()
+            target?.showNotice(if (item.isPinned) "ピン止めを解除しました" else "ピン止め固定しました")
+        }
+    }
+
     fun deleteClipboardItem(item: ClipboardHistoryItem) {
         scope.launch {
             repository.deleteClipboardItem(item)

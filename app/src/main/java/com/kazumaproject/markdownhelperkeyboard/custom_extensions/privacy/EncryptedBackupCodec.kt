@@ -69,9 +69,13 @@ object EncryptedBackupCodec {
         val salt = ByteArray(SALT_BYTES).also { random.nextBytes(it) }
         val iv = ByteArray(IV_BYTES).also { random.nextBytes(it) }
         val keyBytes = deriveKey(passphrase, salt, safeIterations)
-        val cipher = Cipher.getInstance(CIPHER_TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(TAG_BITS, iv))
-        val ciphertext = cipher.doFinal(plaintextJson.toByteArray(Charsets.UTF_8))
+        val ciphertext = try {
+            val cipher = Cipher.getInstance(CIPHER_TRANSFORMATION)
+            cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(TAG_BITS, iv))
+            cipher.doFinal(plaintextJson.toByteArray(Charsets.UTF_8))
+        } finally {
+            keyBytes.fill(0)
+        }
 
         val envelope = EncryptedBackupEnvelope(
             format = FORMAT_ID,
@@ -114,9 +118,13 @@ object EncryptedBackupCodec {
         }
 
         val keyBytes = deriveKey(passphrase, salt, envelope.iterations)
-        val cipher = Cipher.getInstance(CIPHER_TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(TAG_BITS, iv))
-        val plaintextBytes = cipher.doFinal(ciphertext)
+        val plaintextBytes = try {
+            val cipher = Cipher.getInstance(CIPHER_TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(TAG_BITS, iv))
+            cipher.doFinal(ciphertext)
+        } finally {
+            keyBytes.fill(0)
+        }
         return String(plaintextBytes, Charsets.UTF_8)
     }
 

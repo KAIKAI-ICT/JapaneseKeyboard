@@ -86,6 +86,7 @@ import com.kazumaproject.markdownhelperkeyboard.custom_extensions.qwerty.QwertyF
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.theme.CustomThemeColorSlot
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.theme.CustomThemePaletteBuilder
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.theme.CustomThemeProfile
+import com.kazumaproject.markdownhelperkeyboard.data.SafDocumentIo
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.KanaKatakanaSwitchMode
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.KeyboardInputMode
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.SumireSettings
@@ -97,7 +98,9 @@ import com.kazumaproject.markdownhelperkeyboard.ui.SumireViewModel
 import com.kazumaproject.markdownhelperkeyboard.ui.components.ExportModeChoiceDialog
 import com.kazumaproject.markdownhelperkeyboard.ui.components.PassphrasePromptDialog
 import com.kazumaproject.markdownhelperkeyboard.ui.theme.paletteForPreset
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -269,17 +272,23 @@ fun SettingsScreen(
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                val report = viewModel.repository.exportFullBackupWithReport(
-                    settings = persistedSettings,
-                    includeSensitiveTemplates = false
-                )
-                context.contentResolver.openOutputStream(uri)?.use { it.write(report.json.toByteArray()) }
-                val message = if (report.excludedSensitiveCount > 0) {
-                    "全体バックアップを保存しました（パスワード等の定型文 ${report.excludedSensitiveCount}件は保護のため除外）"
-                } else {
-                    "全体バックアップを保存しました"
+                runCatching {
+                    val report = viewModel.repository.exportFullBackupWithReport(
+                        settings = persistedSettings,
+                        includeSensitiveTemplates = false
+                    )
+                    SafDocumentIo.writeTextSafely(context, uri, report.json).getOrThrow()
+                    report
+                }.onSuccess { report ->
+                    val message = if (report.excludedSensitiveCount > 0) {
+                        "全体バックアップを保存しました（パスワード等の定型文 ${report.excludedSensitiveCount}件は保護のため除外）"
+                    } else {
+                        "全体バックアップを保存しました"
+                    }
+                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                }.onFailure { err ->
+                    Toast.makeText(context, "保存に失敗しました: ${err.message}", Toast.LENGTH_LONG).show()
                 }
-                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -293,7 +302,7 @@ fun SettingsScreen(
             scope.launch {
                 runCatching {
                     val encrypted = viewModel.repository.exportFullBackupEncrypted(persistedSettings, pass)
-                    context.contentResolver.openOutputStream(uri)?.use { it.write(encrypted.toByteArray()) }
+                    SafDocumentIo.writeTextSafely(context, uri, encrypted).getOrThrow()
                 }.onSuccess {
                     Toast.makeText(context, "暗号化バックアップ（パスワード含む）を保存しました", Toast.LENGTH_LONG).show()
                 }.onFailure { err ->
@@ -308,15 +317,20 @@ fun SettingsScreen(
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText().orEmpty()
-                when {
-                    raw.isBlank() ->
-                        Toast.makeText(context, "バックアップファイルが空です", Toast.LENGTH_SHORT).show()
-                    EncryptedBackupCodec.isEncryptedEnvelope(raw) ->
-                        pendingEncryptedRestoreRaw = raw
-                    else ->
-                        pendingRestoreRawJson = raw
-                }
+                SafDocumentIo.readTextBoundedSafely(context, uri)
+                    .onSuccess { raw ->
+                        when {
+                            raw.isBlank() ->
+                                Toast.makeText(context, "バックアップファイルが空です", Toast.LENGTH_SHORT).show()
+                            EncryptedBackupCodec.isEncryptedEnvelope(raw) ->
+                                pendingEncryptedRestoreRaw = raw
+                            else ->
+                                pendingRestoreRawJson = raw
+                        }
+                    }
+                    .onFailure { err ->
+                        Toast.makeText(context, "読み込みに失敗しました: ${err.message}", Toast.LENGTH_LONG).show()
+                    }
             }
         }
     }
@@ -1738,16 +1752,20 @@ fun SettingsScreen(
             confirmButtonLabel = "復号して次へ",
             onConfirm = { pass ->
                 pendingEncryptedRestoreRaw = null
-                runCatching {
-                    EncryptedBackupCodec.decrypt(
-                        rawEnvelope = encryptedRestoreRaw,
-                        passphrase = pass,
-                        expectedKind = EncryptedBackupCodec.KIND_FULL_BACKUP
-                    )
-                }.onSuccess { decryptedJson ->
-                    pendingRestoreRawJson = decryptedJson
-                }.onFailure {
-                    Toast.makeText(context, "復号に失敗しました。パスフレーズを確認してください", Toast.LENGTH_LONG).show()
+                scope.launch {
+                    runCatching {
+                        withContext(Dispatchers.Default) {
+                            EncryptedBackupCodec.decrypt(
+                                rawEnvelope = encryptedRestoreRaw,
+                                passphrase = pass,
+                                expectedKind = EncryptedBackupCodec.KIND_FULL_BACKUP
+                            )
+                        }
+                    }.onSuccess { decryptedJson ->
+                        pendingRestoreRawJson = decryptedJson
+                    }.onFailure {
+                        Toast.makeText(context, "復号に失敗しました。パスフレーズを確認してください", Toast.LENGTH_LONG).show()
+                    }
                 }
             },
             onDismiss = { pendingEncryptedRestoreRaw = null }

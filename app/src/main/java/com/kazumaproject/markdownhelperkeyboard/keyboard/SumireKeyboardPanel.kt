@@ -701,6 +701,15 @@ fun SumireKeyboardPanel(
             LongPressDeleteConfirmOverlay(
                 target = deleteTarget,
                 palette = palette,
+                onToggleClipboardPin = if (deleteTarget is PendingLongPressDelete.Clipboard) {
+                    {
+                        haptic()
+                        controller.toggleClipboardPin(deleteTarget.item)
+                        pendingLongPressDelete = null
+                    }
+                } else {
+                    null
+                },
                 onConfirm = {
                     hapticStrongDelete()
                     when (deleteTarget) {
@@ -983,12 +992,13 @@ private sealed interface PendingLongPressDelete {
 private fun BoxScope.LongPressDeleteConfirmOverlay(
     target: PendingLongPressDelete,
     palette: KeyboardSkinPalette,
+    onToggleClipboardPin: (() -> Unit)? = null,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val (title, preview) = when (target) {
         is PendingLongPressDelete.Clipboard ->
-            "クリップボード履歴から削除しますか？" to target.item.preview
+            "クリップボード履歴の操作" to target.item.preview
         is PendingLongPressDelete.Template ->
             "定型文を削除しますか？" to "${target.label}: ${target.preview}"
         is PendingLongPressDelete.RecentSymbol ->
@@ -1033,6 +1043,30 @@ private fun BoxScope.LongPressDeleteConfirmOverlay(
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center
                 )
+                if (target is PendingLongPressDelete.Clipboard && onToggleClipboardPin != null) {
+                    Surface(
+                        color = if (target.item.isPinned) palette.specialKeyBg else palette.accentBg,
+                        shape = RoundedCornerShape(10.dp),
+                        border = androidx.compose.foundation.BorderStroke(
+                            0.8.dp,
+                            if (target.item.isPinned) palette.border else palette.accentBg
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .clickable(onClick = onToggleClipboardPin)
+                            .testTag("long_press_clipboard_pin_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = if (target.item.isPinned) "ピン止めを解除" else "📌 ピン止め固定",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (target.item.isPinned) palette.keyText else palette.accentText
+                            )
+                        }
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -6124,10 +6158,14 @@ private fun KeyboardUtilityDrawer(
                         ) {
                             items(state.clipboardItems, key = { it.id }) { item ->
                                 Surface(
-                                    color = palette.keyBg,
+                                    color = if (item.isPinned) {
+                                        palette.accentBg.copy(alpha = 0.14f)
+                                    } else {
+                                        palette.keyBg
+                                    },
                                     shape = RoundedCornerShape(8.dp),
                                     border = androidx.compose.foundation.BorderStroke(
-                                        0.8.dp,
+                                        if (item.isPinned) 1.2.dp else 0.8.dp,
                                         if (item.isPinned) palette.accentBg else palette.border
                                     ),
                                     modifier = Modifier

@@ -2,9 +2,11 @@ package com.kazumaproject.markdownhelperkeyboard.data.prefs
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -25,7 +27,10 @@ import com.kazumaproject.markdownhelperkeyboard.custom_extensions.touch.TouchOff
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
-private val Context.sumireDataStore: DataStore<Preferences> by preferencesDataStore(name = "sumire_prefs")
+private val Context.sumireDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "sumire_prefs",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() }
+)
 
 enum class SumireThemePreset(val displayName: String, val japaneseName: String) {
     SUMIRE_VIOLET("Sumire Violet", "すみれ"),

@@ -160,33 +160,53 @@ private fun UserDictionaryTab(viewModel: SumireViewModel) {
     val exportJsonLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) {
             scope.launch {
-                val json = viewModel.repository.exportUserDictionaryJson()
-                context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) }
-                Toast.makeText(context, "JSON形式でエクスポートしました", Toast.LENGTH_SHORT).show()
+                runCatching {
+                    val json = viewModel.repository.exportUserDictionaryJson()
+                    com.kazumaproject.markdownhelperkeyboard.data.SafDocumentIo
+                        .writeTextSafely(context, uri, json)
+                        .getOrThrow()
+                }.onSuccess {
+                    Toast.makeText(context, "JSON形式でエクスポートしました", Toast.LENGTH_SHORT).show()
+                }.onFailure { err ->
+                    Toast.makeText(context, "保存に失敗しました: ${err.message}", Toast.LENGTH_LONG).show()
+                }
             }
         }
     }
     val exportTsvLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/tab-separated-values")) { uri ->
         if (uri != null) {
             scope.launch {
-                val tsv = viewModel.repository.exportUserDictionaryTsv()
-                context.contentResolver.openOutputStream(uri)?.use { it.write(tsv.toByteArray()) }
-                Toast.makeText(context, "Mozc/Gboard TSV形式でエクスポートしました", Toast.LENGTH_SHORT).show()
+                runCatching {
+                    val tsv = viewModel.repository.exportUserDictionaryTsv()
+                    com.kazumaproject.markdownhelperkeyboard.data.SafDocumentIo
+                        .writeTextSafely(context, uri, tsv)
+                        .getOrThrow()
+                }.onSuccess {
+                    Toast.makeText(context, "Mozc/Gboard TSV形式でエクスポートしました", Toast.LENGTH_SHORT).show()
+                }.onFailure { err ->
+                    Toast.makeText(context, "保存に失敗しました: ${err.message}", Toast.LENGTH_LONG).show()
+                }
             }
         }
     }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             scope.launch {
-                val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText().orEmpty()
-                val report = runCatching { viewModel.repository.importUserDictionaryAuto(raw) }.getOrNull()
-                val msg = if (report != null) {
-                    "${report.formatLabel}: ${report.importedCount}件取込" +
-                        if (report.skippedCount > 0) "（スキップ/重複 ${report.skippedCount}件）" else ""
-                } else {
-                    "辞書の読み込みに失敗しました"
-                }
-                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                com.kazumaproject.markdownhelperkeyboard.data.SafDocumentIo
+                    .readTextBoundedSafely(context, uri)
+                    .onSuccess { raw ->
+                        val report = runCatching { viewModel.repository.importUserDictionaryAuto(raw) }.getOrNull()
+                        val msg = if (report != null) {
+                            "${report.formatLabel}: ${report.importedCount}件取込" +
+                                if (report.skippedCount > 0) "（スキップ/重複 ${report.skippedCount}件）" else ""
+                        } else {
+                            "辞書の読み込みに失敗しました"
+                        }
+                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    }
+                    .onFailure { err ->
+                        Toast.makeText(context, "読み込みに失敗しました: ${err.message}", Toast.LENGTH_LONG).show()
+                    }
             }
         }
     }
@@ -345,14 +365,22 @@ private fun UserTemplatesTab(viewModel: SumireViewModel) {
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) {
             scope.launch {
-                val report = viewModel.repository.exportTemplatesWithReport(includeSensitive = false)
-                context.contentResolver.openOutputStream(uri)?.use { it.write(report.json.toByteArray()) }
-                val message = if (report.excludedSensitiveCount > 0) {
-                    "定型文をエクスポートしました（パスワード等 ${report.excludedSensitiveCount}件は保護のため除外）"
-                } else {
-                    "定型文をエクスポートしました"
+                runCatching {
+                    val report = viewModel.repository.exportTemplatesWithReport(includeSensitive = false)
+                    com.kazumaproject.markdownhelperkeyboard.data.SafDocumentIo
+                        .writeTextSafely(context, uri, report.json)
+                        .getOrThrow()
+                    report
+                }.onSuccess { report ->
+                    val message = if (report.excludedSensitiveCount > 0) {
+                        "定型文をエクスポートしました（パスワード等 ${report.excludedSensitiveCount}件は保護のため除外）"
+                    } else {
+                        "定型文をエクスポートしました"
+                    }
+                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                }.onFailure { err ->
+                    Toast.makeText(context, "保存に失敗しました: ${err.message}", Toast.LENGTH_LONG).show()
                 }
-                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -363,7 +391,9 @@ private fun UserTemplatesTab(viewModel: SumireViewModel) {
             scope.launch {
                 runCatching {
                     val encrypted = viewModel.repository.exportTemplatesEncrypted(pass)
-                    context.contentResolver.openOutputStream(uri)?.use { it.write(encrypted.toByteArray()) }
+                    com.kazumaproject.markdownhelperkeyboard.data.SafDocumentIo
+                        .writeTextSafely(context, uri, encrypted)
+                        .getOrThrow()
                 }.onSuccess {
                     Toast.makeText(context, "暗号化して定型文（パスワード含む）を保存しました", Toast.LENGTH_LONG).show()
                 }.onFailure { err ->
@@ -375,13 +405,24 @@ private fun UserTemplatesTab(viewModel: SumireViewModel) {
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             scope.launch {
-                val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText().orEmpty()
-                if (EncryptedBackupCodec.isEncryptedEnvelope(raw)) {
-                    pendingEncryptedImportRaw = raw
-                } else {
-                    val count = runCatching { viewModel.repository.importTemplatesJson(raw) }.getOrDefault(0)
-                    Toast.makeText(context, "${count}件の定型文をインポートしました", Toast.LENGTH_SHORT).show()
-                }
+                com.kazumaproject.markdownhelperkeyboard.data.SafDocumentIo
+                    .readTextBoundedSafely(context, uri)
+                    .onSuccess { raw ->
+                        if (EncryptedBackupCodec.isEncryptedEnvelope(raw)) {
+                            pendingEncryptedImportRaw = raw
+                        } else {
+                            runCatching { viewModel.repository.importTemplatesJson(raw) }
+                                .onSuccess { count ->
+                                    Toast.makeText(context, "${count}件の定型文をインポートしました", Toast.LENGTH_SHORT).show()
+                                }
+                                .onFailure { err ->
+                                    Toast.makeText(context, "インポートに失敗しました: ${err.message}", Toast.LENGTH_LONG).show()
+                                }
+                        }
+                    }
+                    .onFailure { err ->
+                        Toast.makeText(context, "読み込みに失敗しました: ${err.message}", Toast.LENGTH_LONG).show()
+                    }
             }
         }
     }

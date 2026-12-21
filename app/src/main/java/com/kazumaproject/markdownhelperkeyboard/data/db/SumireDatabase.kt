@@ -24,7 +24,7 @@ import com.kazumaproject.markdownhelperkeyboard.clipboard_history.database.ItemT
         CustomKeyboardEntity::class,
     ],
     version = 3,
-    exportSchema = false
+    exportSchema = true
 )
 @TypeConverters(ItemTypeConverter::class)
 abstract class SumireDatabase : RoomDatabase() {

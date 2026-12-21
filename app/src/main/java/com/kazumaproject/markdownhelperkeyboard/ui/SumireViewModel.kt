@@ -405,8 +405,13 @@ class SumireViewModel(
 
     fun addTemplate(reading: String, content: String, label: String) {
         viewModelScope.launch {
-            repository.addTemplate(reading, content, label)
-            showMessage("定型文を登録しました")
+            runCatching {
+                repository.addTemplate(reading, content, label)
+            }.onSuccess {
+                showMessage("定型文を登録しました")
+            }.onFailure { err ->
+                showMessage(err.message ?: "定型文の保存に失敗しました")
+            }
         }
     }
 
@@ -600,7 +605,10 @@ class SumireViewModel(
     }
 
     fun toggleClipboardPin(item: ClipboardHistoryItem) {
-        viewModelScope.launch { repository.toggleClipboardPin(item) }
+        viewModelScope.launch {
+            repository.toggleClipboardPin(item)
+            showMessage(if (item.isPinned) "ピン止めを解除しました" else "ピン止め固定しました")
+        }
     }
 
     fun updateClipboardText(item: ClipboardHistoryItem, text: String) {
@@ -609,6 +617,13 @@ class SumireViewModel(
 
     fun deleteClipboardItem(item: ClipboardHistoryItem) {
         viewModelScope.launch { repository.deleteClipboardItem(item) }
+    }
+
+    fun clearUnpinnedClipboard() {
+        viewModelScope.launch {
+            val count = repository.clearUnpinnedClipboard()
+            showMessage("未固定の履歴を${count}件削除しました")
+        }
     }
 
     fun clearAllClipboard() {

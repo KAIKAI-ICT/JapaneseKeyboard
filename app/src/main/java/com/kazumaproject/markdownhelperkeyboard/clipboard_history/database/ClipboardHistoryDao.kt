@@ -15,10 +15,10 @@ interface ClipboardHistoryDao {
     @Update
     suspend fun update(item: ClipboardHistoryItem)
 
-    @Query("SELECT * FROM clipboard_history ORDER BY timestamp DESC")
+    @Query("SELECT * FROM clipboard_history ORDER BY isPinned DESC, timestamp DESC")
     fun getAllHistory(): Flow<List<ClipboardHistoryItem>>
 
-    @Query("SELECT * FROM clipboard_history ORDER BY timestamp DESC")
+    @Query("SELECT * FROM clipboard_history ORDER BY isPinned DESC, timestamp DESC")
     suspend fun getAllHistorySuspended(): List<ClipboardHistoryItem>
 
     @Query("SELECT * FROM clipboard_history ORDER BY timestamp DESC LIMIT 1")
@@ -29,6 +29,12 @@ interface ClipboardHistoryDao {
 
     @Query("UPDATE clipboard_history SET isPinned = :isPinned WHERE id = :id")
     suspend fun setPinned(id: Long, isPinned: Boolean)
+
+    @Query("SELECT * FROM clipboard_history WHERE isPinned = 0")
+    suspend fun getUnpinnedItems(): List<ClipboardHistoryItem>
+
+    @Query("DELETE FROM clipboard_history WHERE isPinned = 0")
+    suspend fun deleteUnpinned()
 
     @Query("SELECT * FROM clipboard_history WHERE isPinned = 0 AND timestamp < :threshold")
     suspend fun getExpiredUnpinnedItems(threshold: Long): List<ClipboardHistoryItem>

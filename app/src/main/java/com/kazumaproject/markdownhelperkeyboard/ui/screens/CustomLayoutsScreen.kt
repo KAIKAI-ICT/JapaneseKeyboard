@@ -90,18 +90,36 @@ fun CustomLayoutsScreen(
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) {
             scope.launch {
-                val json = viewModel.repository.exportCustomKeyboardsJson()
-                context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) }
-                Toast.makeText(context, "カスタム配列をエクスポートしました", Toast.LENGTH_SHORT).show()
+                runCatching {
+                    val json = viewModel.repository.exportCustomKeyboardsJson()
+                    com.kazumaproject.markdownhelperkeyboard.data.SafDocumentIo
+                        .writeTextSafely(context, uri, json)
+                        .getOrThrow()
+                }.onSuccess {
+                    Toast.makeText(context, "カスタム配列をエクスポートしました", Toast.LENGTH_SHORT).show()
+                }.onFailure { err ->
+                    Toast.makeText(context, "保存に失敗しました: ${err.message}", Toast.LENGTH_LONG).show()
+                }
             }
         }
     }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             scope.launch {
-                val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText().orEmpty()
-                val count = runCatching { viewModel.repository.importCustomKeyboardsJson(raw) }.getOrDefault(0)
-                Toast.makeText(context, "${count}件のカスタム配列をインポートしました", Toast.LENGTH_SHORT).show()
+                com.kazumaproject.markdownhelperkeyboard.data.SafDocumentIo
+                    .readTextBoundedSafely(context, uri)
+                    .onSuccess { raw ->
+                        runCatching { viewModel.repository.importCustomKeyboardsJson(raw) }
+                            .onSuccess { count ->
+                                Toast.makeText(context, "${count}件のカスタム配列をインポートしました", Toast.LENGTH_SHORT).show()
+                            }
+                            .onFailure {
+                                Toast.makeText(context, "カスタム配列ファイルの形式が正しくありません", Toast.LENGTH_LONG).show()
+                            }
+                    }
+                    .onFailure { err ->
+                        Toast.makeText(context, "読み込みに失敗しました: ${err.message}", Toast.LENGTH_LONG).show()
+                    }
             }
         }
     }

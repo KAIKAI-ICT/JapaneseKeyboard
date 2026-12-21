@@ -46,13 +46,12 @@
 # Keyboard order preferences use Gson's reflective enum adapter, including MORSE.
 -keep enum com.kazumaproject.markdownhelperkeyboard.ime_service.state.KeyboardType { *; }
 
-# Keep Gson generic type metadata and annotations used by backup import/export parsing.
+# Preserve generic signatures and annotations used by Room and kotlinx.serialization.
 -keepattributes Signature
 -keepattributes RuntimeVisibleAnnotations
 -keepattributes RuntimeInvisibleAnnotations
 -keepattributes *Annotation*
--keep class com.google.gson.reflect.TypeToken { *; }
--keep class * extends com.google.gson.reflect.TypeToken
+-keep class com.kazumaproject.markdownhelperkeyboard.clipboard_history.dto.ClipboardHistoryDto { *; }
 
 # Legacy data compatibility: Pair fields may still appear in old JSON payloads.
 -keep class kotlin.Pair { *; }

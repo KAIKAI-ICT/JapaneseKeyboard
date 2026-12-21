@@ -87,22 +87,41 @@ fun ClipboardScreen(
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) {
             scope.launch {
-                val json = viewModel.repository.exportClipboardJson()
-                context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) }
-                Toast.makeText(context, "クリップボード履歴をエクスポートしました", Toast.LENGTH_SHORT).show()
+                runCatching {
+                    val json = viewModel.repository.exportClipboardJson()
+                    com.kazumaproject.markdownhelperkeyboard.data.SafDocumentIo
+                        .writeTextSafely(context, uri, json)
+                        .getOrThrow()
+                }.onSuccess {
+                    Toast.makeText(context, "クリップボード履歴をエクスポートしました", Toast.LENGTH_SHORT).show()
+                }.onFailure { err ->
+                    Toast.makeText(context, "保存に失敗しました: ${err.message}", Toast.LENGTH_LONG).show()
+                }
             }
         }
     }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             scope.launch {
-                val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText().orEmpty()
-                val count = runCatching { viewModel.repository.importClipboardJson(raw) }.getOrDefault(0)
-                Toast.makeText(context, "${count}件をインポートしました", Toast.LENGTH_SHORT).show()
+                com.kazumaproject.markdownhelperkeyboard.data.SafDocumentIo
+                    .readTextBoundedSafely(context, uri)
+                    .onSuccess { raw ->
+                        runCatching { viewModel.repository.importClipboardJson(raw) }
+                            .onSuccess { count ->
+                                Toast.makeText(context, "${count}件をインポートしました", Toast.LENGTH_SHORT).show()
+                            }
+                            .onFailure {
+                                Toast.makeText(context, "履歴ファイルの形式が正しくありません", Toast.LENGTH_LONG).show()
+                            }
+                    }
+                    .onFailure { err ->
+                        Toast.makeText(context, "読み込みに失敗しました: ${err.message}", Toast.LENGTH_LONG).show()
+                    }
             }
         }
     }
 
+    val pinnedCount = remember(items) { items.count { it.isPinned } }
     val filtered = remember(items, query) {
         if (query.isBlank()) items else items.filter { it.preview.contains(query, ignoreCase = true) }
     }
@@ -133,7 +152,11 @@ fun ClipboardScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("クリップボード履歴", style = MaterialTheme.typography.headlineSmall)
                     Text(
-                        text = "端末内の専用ストレージに暗号化なしでローカル保存 (${items.size}件)",
+                        text = if (pinnedCount > 0) {
+                            "ピン留め ${pinnedCount}件 / 合計 ${items.size}件（端末内にローカル保存）"
+                        } else {
+                            "端末内の専用ストレージに暗号化なしでローカル保存 (${items.size}件)"
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -234,15 +257,34 @@ fun ClipboardScreen(
     if (showClearDialog) {
         AlertDialog(
             onDismissRequest = { showClearDialog = false },
-            title = { Text("履歴をすべて削除") },
-            text = { Text("ピン留めされた項目を含むすべてのクリップボード履歴を削除しますか？") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.clearAllClipboard()
-                        showClearDialog = false
+            title = { Text("クリップボード履歴を削除") },
+            text = {
+                Text(
+                    if (pinnedCount > 0) {
+                        "ピン止め固定中の項目が${pinnedCount}件あります。未固定のみ削除するか、すべて削除するか選べます。"
+                    } else {
+                        "すべてのクリップボード履歴を削除しますか？"
                     }
-                ) { Text("削除") }
+                )
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (pinnedCount > 0 && pinnedCount < items.size) {
+                        FilledTonalButton(
+                            onClick = {
+                                viewModel.clearUnpinnedClipboard()
+                                showClearDialog = false
+                            },
+                            modifier = Modifier.testTag("clipboard_clear_unpinned_button")
+                        ) { Text("未固定のみ削除") }
+                    }
+                    Button(
+                        onClick = {
+                            viewModel.clearAllClipboard()
+                            showClearDialog = false
+                        }
+                    ) { Text("すべて削除") }
+                }
             },
             dismissButton = {
                 TextButton(onClick = { showClearDialog = false }) { Text("キャンセル") }
@@ -350,10 +392,13 @@ private fun ClipboardHistoryCard(
                 }
 
                 Row {
-                    IconButton(onClick = { viewModel.toggleClipboardPin(item) }) {
+                    IconButton(
+                        onClick = { viewModel.toggleClipboardPin(item) },
+                        modifier = Modifier.testTag("clipboard_pin_button_${item.id}")
+                    ) {
                         Icon(
                             imageVector = if (item.isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
-                            contentDescription = if (item.isPinned) "Unpin item" else "Pin item",
+                            contentDescription = if (item.isPinned) "ピン止めを解除" else "ピン止め固定",
                             tint = if (item.isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }

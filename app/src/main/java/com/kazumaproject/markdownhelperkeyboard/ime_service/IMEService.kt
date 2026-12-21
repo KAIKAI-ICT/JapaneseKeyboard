@@ -45,6 +45,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -64,6 +65,7 @@ class IMEService : InputMethodService(), LifecycleOwner, ViewModelStoreOwner, Sa
     private var autoClipboardCaptureEnabled: Boolean = false
     private var isPrivateEditorFocused: Boolean = false
     private var lastCapturedClipboardText: String? = null
+    private val latestSettings = MutableStateFlow<SumireSettings?>(null)
 
     private val primaryClipListener = ClipboardManager.OnPrimaryClipChangedListener {
         capturePrimaryClipIfAllowed()
@@ -226,6 +228,7 @@ class IMEService : InputMethodService(), LifecycleOwner, ViewModelStoreOwner, Sa
 
         serviceScope.launch {
             app.preferences.settingsFlow.collect { settings ->
+                latestSettings.value = settings
                 autoClipboardCaptureEnabled = settings.autoClipboardCaptureEnabled
                 controller.updateSettings(settings)
             }
@@ -238,7 +241,6 @@ class IMEService : InputMethodService(), LifecycleOwner, ViewModelStoreOwner, Sa
             decor.setViewTreeViewModelStoreOwner(this)
             decor.setViewTreeSavedStateRegistryOwner(this)
         }
-        val app = application as SumireApplication
         return ComposeView(this).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setViewTreeLifecycleOwner(this@IMEService)
@@ -246,7 +248,7 @@ class IMEService : InputMethodService(), LifecycleOwner, ViewModelStoreOwner, Sa
             setViewTreeSavedStateRegistryOwner(this@IMEService)
             setContent {
                 val uiState by controller.state.collectAsState()
-                val settings by app.preferences.settingsFlow.collectAsState(initial = SumireSettings())
+                val settings = latestSettings.collectAsState().value ?: return@setContent
                 val palette = paletteForPreset(
                     preset = settings.themePreset,
                     isSystemDark = isSystemInDarkTheme(),
@@ -272,8 +274,7 @@ class IMEService : InputMethodService(), LifecycleOwner, ViewModelStoreOwner, Sa
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        moveLifecycleToResumed()
         val inputType = info?.inputType ?: 0
         val imeOptions = info?.imeOptions ?: 0
         isPrivateEditorFocused = InputPrivacyPolicy.evaluate(inputType, imeOptions).isPrivateInput
@@ -287,18 +288,44 @@ class IMEService : InputMethodService(), LifecycleOwner, ViewModelStoreOwner, Sa
         isPrivateEditorFocused = false
         controller.clearSnippetDraftForHide()
         controller.clearComposing()
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+        moveLifecycleToStopped()
         super.onFinishInputView(finishingInput)
     }
 
     override fun onDestroy() {
         clipboardManager?.removePrimaryClipChangedListener(primaryClipListener)
         clipboardManager = null
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+        if (lifecycleRegistry.currentState != Lifecycle.State.DESTROYED &&
+            lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.CREATED)
+        ) {
+            moveLifecycleToStopped()
+            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+        }
         store.clear()
         serviceScope.cancel()
         super.onDestroy()
+    }
+
+    private fun moveLifecycleToResumed() {
+        val state = lifecycleRegistry.currentState
+        if (state == Lifecycle.State.DESTROYED || !state.isAtLeast(Lifecycle.State.CREATED)) return
+        if (!state.isAtLeast(Lifecycle.State.STARTED)) {
+            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+        }
+        if (!lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        }
+    }
+
+    private fun moveLifecycleToStopped() {
+        val state = lifecycleRegistry.currentState
+        if (state == Lifecycle.State.DESTROYED) return
+        if (state.isAtLeast(Lifecycle.State.RESUMED)) {
+            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+        }
+        if (lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+        }
     }
 
     private fun capturePrimaryClipIfAllowed() {
