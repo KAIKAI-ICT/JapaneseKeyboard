@@ -56,8 +56,20 @@ jobs:
       - name: Diagnose Gradle plugin classpath on failure
         if: failure()
         run: |
-          ls -la "${HOME}/.gradle/init.d" 2>/dev/null || true
-          ./gradlew buildEnvironment --no-daemon | grep -i -E 'com\.android\.|9\.4\.|->' | head -n 80 || true
+          echo "=== root listing ==="
+          ls -la
+          echo "=== settings.gradle.kts ==="
+          cat settings.gradle.kts 2>/dev/null || true
+          echo "=== build.gradle.kts ==="
+          cat build.gradle.kts 2>/dev/null || true
+          echo "=== gradle/libs.versions.toml ==="
+          cat gradle/libs.versions.toml 2>/dev/null || true
+          echo "=== app/build.gradle.kts (head) ==="
+          head -n 20 app/build.gradle.kts 2>/dev/null || true
+          echo "=== init.d matches ==="
+          grep -rnE '9\.4|com\.android\.|buildscript' "${HOME}/.gradle/init.d/" 2>/dev/null || true
+          echo "=== gradle --info plugin resolution ==="
+          ./gradlew help --no-daemon --info 2>&1 | grep -iE 'com\.android\.|9\.4\.1|AlreadyOnClasspath|Downloading.*gradle|Resolved.*gradle|buildscript|settings\.gradle|init\.gradle' | head -n 80 || true
 
       - name: Upload unit test reports on failure
         if: failure()
