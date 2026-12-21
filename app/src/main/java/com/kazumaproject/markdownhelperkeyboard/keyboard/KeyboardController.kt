@@ -365,6 +365,28 @@ class KeyboardController(
         setNumberPadActive(!_state.value.isNumberPadActive)
     }
 
+    fun onStartInput(
+        inputType: Int,
+        restarting: Boolean,
+        imeOptions: Int = 0
+    ) {
+        val privacy = InputPrivacyPolicy.evaluate(inputType = inputType, imeOptions = imeOptions)
+        currentPrivacyState = privacy
+        if (InputPrivacyPolicy.shouldClearUndoOnStartInput(restarting, privacy)) {
+            clearUndo()
+        }
+        if (privacy.isPrivateInput) {
+            previousWordForBigram = ""
+            clearNextWordSuggestions()
+        }
+        _state.update {
+            it.copy(
+                isIncognitoInput = privacy.isPrivateInput,
+                isPasswordField = privacy.isPasswordField
+            )
+        }
+    }
+
     fun applyEditorInputType(
         inputType: Int,
         restarting: Boolean = false,
@@ -374,10 +396,12 @@ class KeyboardController(
         currentPrivacyState = privacy
         val inputClass = inputType and InputPrivacyPolicy.TYPE_MASK_CLASS
         currentEditorInputClass = if (inputClass == 0) InputPrivacyPolicy.TYPE_CLASS_TEXT else inputClass
+        if (InputPrivacyPolicy.shouldClearUndoOnStartInput(restarting, privacy)) {
+            clearUndo()
+        }
         if (privacy.isPrivateInput) {
             previousWordForBigram = ""
             clearNextWordSuggestions()
-            clearUndo()
         }
         val next = numberPadCoordinator.applyEditorInputType(
             inputType = inputType,
@@ -791,7 +815,8 @@ class KeyboardController(
             connection = activeTarget?.editorConnection,
             allowLeft = currentSettings.deleteKeyFlickLeft,
             allowUp = currentSettings.deleteKeyFlickUp,
-            allowDown = currentSettings.deleteKeyFlickDown
+            allowDown = currentSettings.deleteKeyFlickDown,
+            recordUndo = currentPrivacyState.allowDeleteUndoBuffer
         )
 
         if (outcome.clearComposingRequested) {

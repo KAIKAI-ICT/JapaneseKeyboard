@@ -38,7 +38,8 @@ class BackspaceGestureCoordinator(
         connection: EditorTextConnection?,
         allowLeft: Boolean = true,
         allowUp: Boolean = true,
-        allowDown: Boolean = true
+        allowDown: Boolean = true,
+        recordUndo: Boolean = true
     ): BackspaceGestureOutcome {
         return when (stage) {
             DeleteKeyFlickStage.NONE,
@@ -86,7 +87,7 @@ class BackspaceGestureCoordinator(
                         fallbackSingleDeleteRequested = true,
                         hapticType = DeleteHapticType.NORMAL
                     )
-                    val res = fullDeleteController.deleteShortBefore(conn)
+                    val res = fullDeleteController.deleteShortBefore(conn, recordUndo = recordUndo)
                     BackspaceGestureOutcome(
                         hapticType = DeleteHapticType.NORMAL,
                         deletedCount = res.deletedCount
@@ -105,12 +106,12 @@ class BackspaceGestureCoordinator(
                     )
                 } else {
                     val conn = connection ?: return BackspaceGestureOutcome()
-                    val res = fullDeleteController.deleteAllBefore(conn)
+                    val res = fullDeleteController.deleteAllBefore(conn, recordUndo = recordUndo)
                     BackspaceGestureOutcome(
                         hapticType = if (res.shouldStrongVibrate) DeleteHapticType.STRONG else DeleteHapticType.NONE,
                         deletedCount = res.deletedCount,
                         truncatedOrStalled = res.truncatedOrStalled,
-                        noticeMessage = buildNoticeMessage(res)
+                        noticeMessage = buildNoticeMessage(res, recordUndo = recordUndo)
                     )
                 }
             }
@@ -122,7 +123,7 @@ class BackspaceGestureCoordinator(
                     BackspaceGestureOutcome()
                 } else {
                     val conn = connection ?: return BackspaceGestureOutcome()
-                    val res = fullDeleteController.deleteShortAfter(conn)
+                    val res = fullDeleteController.deleteShortAfter(conn, recordUndo = recordUndo)
                     BackspaceGestureOutcome(
                         hapticType = DeleteHapticType.NORMAL,
                         deletedCount = res.deletedCount
@@ -137,12 +138,12 @@ class BackspaceGestureCoordinator(
                     BackspaceGestureOutcome(hapticType = DeleteHapticType.NONE)
                 } else {
                     val conn = connection ?: return BackspaceGestureOutcome()
-                    val res = fullDeleteController.deleteAllAfter(conn)
+                    val res = fullDeleteController.deleteAllAfter(conn, recordUndo = recordUndo)
                     BackspaceGestureOutcome(
                         hapticType = if (res.shouldStrongVibrate) DeleteHapticType.STRONG else DeleteHapticType.NONE,
                         deletedCount = res.deletedCount,
                         truncatedOrStalled = res.truncatedOrStalled,
-                        noticeMessage = buildNoticeMessage(res)
+                        noticeMessage = buildNoticeMessage(res, recordUndo = recordUndo)
                     )
                 }
             }
@@ -159,9 +160,17 @@ class BackspaceGestureCoordinator(
         }
     }
 
-    private fun buildNoticeMessage(res: DeleteExecutionResult): String? = when {
-        res.truncatedByLimit -> "安全上限 (${res.deletedCount}文字) まで削除しました（下フリックで復元可能）"
-        res.stalled && res.deletedCount > 0 -> "一部の文字を削除できませんでした（${res.deletedCount}文字は下フリックで復元可能）"
+    private fun buildNoticeMessage(res: DeleteExecutionResult, recordUndo: Boolean): String? = when {
+        res.truncatedByLimit -> if (recordUndo) {
+            "安全上限 (${res.deletedCount}文字) まで削除しました（下フリックで復元可能）"
+        } else {
+            "安全上限 (${res.deletedCount}文字) まで削除しました"
+        }
+        res.stalled && res.deletedCount > 0 -> if (recordUndo) {
+            "一部の文字を削除できませんでした（${res.deletedCount}文字は下フリックで復元可能）"
+        } else {
+            "一部の文字を削除できませんでした"
+        }
         res.stalled -> "この入力欄では全削除を実行できませんでした"
         else -> null
     }

@@ -71,7 +71,10 @@ class FullDeleteController(
         editHistory.addLast(entry)
     }
 
-    fun deleteShortBefore(conn: EditorTextConnection): DeleteExecutionResult {
+    fun deleteShortBefore(
+        conn: EditorTextConnection,
+        recordUndo: Boolean = true
+    ): DeleteExecutionResult {
         conn.beginBatchEdit()
         try {
             val window = conn.getTextBeforeCursor(WORD_LOOKAHEAD_CHARS)
@@ -95,7 +98,7 @@ class FullDeleteController(
                 docBefore = docBefore,
                 docAfter = docAfter
             )
-            if (actualDeleted.isNotEmpty()) {
+            if (recordUndo && actualDeleted.isNotEmpty()) {
                 pushEditHistoryEntry(
                     EditHistoryEntry.DeleteCommittedText(actualDeleted, DeleteDirection.BEFORE_CURSOR)
                 )
@@ -110,7 +113,10 @@ class FullDeleteController(
         }
     }
 
-    fun deleteShortAfter(conn: EditorTextConnection): DeleteExecutionResult {
+    fun deleteShortAfter(
+        conn: EditorTextConnection,
+        recordUndo: Boolean = true
+    ): DeleteExecutionResult {
         conn.beginBatchEdit()
         try {
             val window = conn.getTextAfterCursor(WORD_LOOKAHEAD_CHARS)
@@ -134,7 +140,7 @@ class FullDeleteController(
                 docBefore = docBefore,
                 docAfter = docAfter
             )
-            if (actualDeleted.isNotEmpty()) {
+            if (recordUndo && actualDeleted.isNotEmpty()) {
                 pushEditHistoryEntry(
                     EditHistoryEntry.DeleteCommittedText(actualDeleted, DeleteDirection.AFTER_CURSOR)
                 )
@@ -149,7 +155,10 @@ class FullDeleteController(
         }
     }
 
-    fun deleteAllBefore(conn: EditorTextConnection): DeleteExecutionResult {
+    fun deleteAllBefore(
+        conn: EditorTextConnection,
+        recordUndo: Boolean = true
+    ): DeleteExecutionResult {
         val deletedChunks = ArrayDeque<String>()
         var stalled = false
         var truncatedByLimit = false
@@ -190,7 +199,7 @@ class FullDeleteController(
         }
 
         val combined = deletedChunks.joinToString(separator = "")
-        if (combined.isNotEmpty()) {
+        if (recordUndo && combined.isNotEmpty()) {
             pushEditHistoryEntry(
                 EditHistoryEntry.DeleteCommittedText(combined, DeleteDirection.BEFORE_CURSOR)
             )
@@ -203,7 +212,10 @@ class FullDeleteController(
         )
     }
 
-    fun deleteAllAfter(conn: EditorTextConnection): DeleteExecutionResult {
+    fun deleteAllAfter(
+        conn: EditorTextConnection,
+        recordUndo: Boolean = true
+    ): DeleteExecutionResult {
         val deletedChunks = ArrayDeque<String>()
         var stalled = false
         var truncatedByLimit = false
@@ -244,7 +256,7 @@ class FullDeleteController(
         }
 
         val combined = deletedChunks.joinToString(separator = "")
-        if (combined.isNotEmpty()) {
+        if (recordUndo && combined.isNotEmpty()) {
             pushEditHistoryEntry(
                 EditHistoryEntry.DeleteCommittedText(combined, DeleteDirection.AFTER_CURSOR)
             )
@@ -290,25 +302,20 @@ class FullDeleteController(
         docBefore: Int?,
         docAfter: Int?
     ): String {
+        if (ok) {
+            return expected
+        }
         val reqLen = expected.length
         if (docBefore != null && docAfter != null) {
             val actualLen = (docBefore - docAfter).coerceIn(0, reqLen)
             return if (actualLen == 0) "" else expected.takeLast(actualLen)
-        }
-        if (!ok) {
-            if (probeBefore.length <= chunkSize) {
-                val remaining = conn.getTextBeforeCursor(probeBefore.length + 1)
-                val actualLen = (probeBefore.length - remaining.length).coerceIn(0, reqLen)
-                return if (actualLen == 0) "" else expected.takeLast(actualLen)
-            }
-            return ""
         }
         if (probeBefore.length <= chunkSize) {
             val remaining = conn.getTextBeforeCursor(probeBefore.length + 1)
             val actualLen = (probeBefore.length - remaining.length).coerceIn(0, reqLen)
             return if (actualLen == 0) "" else expected.takeLast(actualLen)
         }
-        return expected
+        return ""
     }
 
     private fun resolveActualDeletedAfter(
@@ -319,25 +326,20 @@ class FullDeleteController(
         docBefore: Int?,
         docAfter: Int?
     ): String {
+        if (ok) {
+            return expected
+        }
         val reqLen = expected.length
         if (docBefore != null && docAfter != null) {
             val actualLen = (docBefore - docAfter).coerceIn(0, reqLen)
             return if (actualLen == 0) "" else expected.take(actualLen)
-        }
-        if (!ok) {
-            if (probeBefore.length <= chunkSize) {
-                val remaining = conn.getTextAfterCursor(probeBefore.length + 1)
-                val actualLen = (probeBefore.length - remaining.length).coerceIn(0, reqLen)
-                return if (actualLen == 0) "" else expected.take(actualLen)
-            }
-            return ""
         }
         if (probeBefore.length <= chunkSize) {
             val remaining = conn.getTextAfterCursor(probeBefore.length + 1)
             val actualLen = (probeBefore.length - remaining.length).coerceIn(0, reqLen)
             return if (actualLen == 0) "" else expected.take(actualLen)
         }
-        return expected
+        return ""
     }
 
     companion object {

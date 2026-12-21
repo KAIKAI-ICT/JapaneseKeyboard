@@ -272,6 +272,14 @@ class IMEService : InputMethodService(), LifecycleOwner, ViewModelStoreOwner, Sa
         }
     }
 
+    override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
+        super.onStartInput(attribute, restarting)
+        val inputType = attribute?.inputType ?: 0
+        val imeOptions = attribute?.imeOptions ?: 0
+        isPrivateEditorFocused = InputPrivacyPolicy.evaluate(inputType, imeOptions).isPrivateInput
+        controller.onStartInput(inputType, restarting, imeOptions)
+    }
+
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         moveLifecycleToResumed()

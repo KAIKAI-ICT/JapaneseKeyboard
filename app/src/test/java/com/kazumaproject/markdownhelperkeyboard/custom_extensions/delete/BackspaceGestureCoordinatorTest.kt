@@ -130,4 +130,54 @@ class BackspaceGestureCoordinatorTest {
         )
         assertEquals("行1\n行2", conn.doc)
     }
+
+    @Test
+    fun recordUndoFalseSuppressesUndoAndOmitsRestoreHint() {
+        val conn = SimpleConn("hello world!tail", cursor = 12)
+        val coordinator = BackspaceGestureCoordinator(
+            fullDeleteController = FullDeleteController(chunkSize = 4, maxChunks = 1)
+        )
+
+        val shortLeft = coordinator.execute(
+            stage = DeleteKeyFlickStage.SHORT_LEFT,
+            hasComposingText = false,
+            composingCharCount = 0,
+            connection = conn,
+            recordUndo = false
+        )
+        assertEquals(1, shortLeft.deletedCount)
+        assertFalse(coordinator.hasUndoEntry())
+
+        val longLeft = coordinator.execute(
+            stage = DeleteKeyFlickStage.LONG_LEFT,
+            hasComposingText = false,
+            composingCharCount = 0,
+            connection = conn,
+            recordUndo = false
+        )
+        assertEquals(4, longLeft.deletedCount)
+        assertTrue(longLeft.truncatedOrStalled)
+        assertFalse(longLeft.noticeMessage.orEmpty().contains("復元可能"))
+        assertFalse(coordinator.hasUndoEntry())
+
+        val shortUp = coordinator.execute(
+            stage = DeleteKeyFlickStage.SHORT_UP,
+            hasComposingText = false,
+            composingCharCount = 0,
+            connection = conn,
+            recordUndo = false
+        )
+        assertEquals(4, shortUp.deletedCount)
+        assertFalse(coordinator.hasUndoEntry())
+
+        val beforeUndo = conn.doc
+        coordinator.execute(
+            stage = DeleteKeyFlickStage.SHORT_DOWN,
+            hasComposingText = false,
+            composingCharCount = 0,
+            connection = conn,
+            recordUndo = false
+        )
+        assertEquals(beforeUndo, conn.doc)
+    }
 }

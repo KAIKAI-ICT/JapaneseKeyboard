@@ -21,6 +21,7 @@ class InputPrivacyPolicyTest {
             assertFalse(state.allowNextWordPrediction)
             assertFalse(state.allowAutoClipboardCapture)
             assertFalse(state.allowCommitUndoBuffer)
+            assertFalse(state.allowDeleteUndoBuffer)
         }
     }
 
@@ -37,6 +38,7 @@ class InputPrivacyPolicyTest {
         assertFalse(state.allowNextWordPrediction)
         assertFalse(state.allowAutoClipboardCapture)
         assertFalse(state.allowCommitUndoBuffer)
+        assertFalse(state.allowDeleteUndoBuffer)
     }
 
     @Test
@@ -56,6 +58,27 @@ class InputPrivacyPolicyTest {
             assertTrue(state.allowNextWordPrediction)
             assertTrue(state.allowAutoClipboardCapture)
             assertTrue(state.allowCommitUndoBuffer)
+            assertTrue(state.allowDeleteUndoBuffer)
         }
+    }
+
+    @Test
+    fun clearsUndoOnNonRestartingStartInputAndAlwaysInPrivateFields() {
+        val normal = InputPrivacyPolicy.evaluate(inputType = InputPrivacyPolicy.TYPE_CLASS_TEXT, imeOptions = 0)
+        val password = InputPrivacyPolicy.evaluate(
+            inputType = InputPrivacyPolicy.TYPE_CLASS_TEXT or InputPrivacyPolicy.TYPE_TEXT_VARIATION_PASSWORD,
+            imeOptions = 0
+        )
+        val noLearning = InputPrivacyPolicy.evaluate(
+            inputType = InputPrivacyPolicy.TYPE_CLASS_TEXT,
+            imeOptions = InputPrivacyPolicy.IME_FLAG_NO_PERSONALIZED_LEARNING
+        )
+
+        assertTrue(InputPrivacyPolicy.shouldClearUndoOnStartInput(restarting = false, state = normal))
+        assertFalse(InputPrivacyPolicy.shouldClearUndoOnStartInput(restarting = true, state = normal))
+        assertTrue(InputPrivacyPolicy.shouldClearUndoOnStartInput(restarting = false, state = password))
+        assertTrue(InputPrivacyPolicy.shouldClearUndoOnStartInput(restarting = true, state = password))
+        assertTrue(InputPrivacyPolicy.shouldClearUndoOnStartInput(restarting = false, state = noLearning))
+        assertTrue(InputPrivacyPolicy.shouldClearUndoOnStartInput(restarting = true, state = noLearning))
     }
 }

@@ -14,6 +14,7 @@ data class InputPrivacyState(
     val allowNextWordPrediction: Boolean get() = !isPrivateInput
     val allowAutoClipboardCapture: Boolean get() = !isPrivateInput
     val allowCommitUndoBuffer: Boolean get() = !isPrivateInput
+    val allowDeleteUndoBuffer: Boolean get() = !isPrivateInput
 }
 
 object InputPrivacyPolicy {
@@ -51,5 +52,9 @@ object InputPrivacyPolicy {
             isPasswordField = isPasswordField(inputType),
             isNoPersonalizedLearning = isNoPersonalizedLearning(imeOptions)
         )
+    }
+
+    fun shouldClearUndoOnStartInput(restarting: Boolean, state: InputPrivacyState): Boolean {
+        return !restarting || state.isPrivateInput
     }
 }
