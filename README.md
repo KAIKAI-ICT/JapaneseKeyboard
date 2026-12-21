@@ -13,7 +13,7 @@
 - **バックアップ・移行からの除外**: `android:allowBackup="false"` に加え、`res/xml/data_extraction_rules.xml` により `cloud-backup` と `device-transfer` の双方からデータベース（Room）とクリップボード履歴ファイルを除外しています。
 - **安全側の初期設定**: クリップボード履歴の自動保存は初期値 **OFF（オプトイン）** です。有効時でも `EXTRA_IS_SENSITIVE` 付きクリップや保護入力欄の内容は取り込みません。
 - **パスワード欄・非学習欄の自動保護**: パスワード入力欄（4種）および `EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING` が指定された入力欄では、学習・バイグラム予測・次単語予測・Undo バッファ保持・クリップボード自動保存を自動停止し、ツールバーに `保護` / `非学習` バッジを表示します。
-- **機密定型文の暗号化保存と書き出し除外**: パスワード・PIN 等の機密カテゴリ定型文は端末内 **Android Keystore（AES-256-GCM）** で暗号化して Room に保存します（既存平文レコードは起動時に自動移行）。定型文単体・フルバックアップの平文 JSON エクスポート時は機密項目を自動除外し、除外件数を通知します。
+- **機密定型文の暗号化保存と書き出し保護**: パスワード・PIN 等の機密カテゴリ定型文は端末内 **Android Keystore（AES-256-GCM）** で暗号化して Room に保存します（既存平文レコードは起動時に自動移行）。通常の平文 JSON エクスポート時は機密項目を自動除外し、パスワードも含めて移行したい場合はパスフレーズ保護の **暗号化エクスポート（PBKDF2WithHmacSHA256 + AES-256-GCM）** を選択できます。
 
 詳細は [`SECURITY.md`](SECURITY.md) を参照してください。
 
@@ -49,7 +49,7 @@
 | 評価ケース数 | **30 件**（一般語・カタカナ語・複文節フレーズ） |
 | 変換レイテンシ | 平均 **7.47 ms** / p50 **6.74 ms** / p95 **17.45 ms** / 最大 **22.17 ms** |
 | 変換精度（学習なし素の辞書） | Top-1 **28/30 (93.3%)** / Top-5 **30/30 (100.0%)** |
-| ユニットテスト | **154 件成功**（失敗 0・エラー 0・スキップ 0） |
+| ユニットテスト | **161 件成功**（失敗 0・エラー 0・スキップ 0） |
 | Debug APK サイズ | **約 78.1 MiB**（81,923,202 bytes、未圧縮辞書アセット含む） |
 
 > ※ 上記は開発環境 JVM 上での `ConversionBenchmarkTest` 実測値であり、Android 実機上の起動時間・メモリ・バッテリー・体感遅延や、学習適用後・他社 IME との大規模コーパス比較とは異なります。
@@ -64,7 +64,7 @@
 # Debug APK のビルド（app/build/outputs/apk/debug/app-debug.apk）
 ./gradlew :app:assembleDebug --no-daemon
 
-# 全ユニットテストの実行（154件）
+# 全ユニットテストの実行（161件）
 ./gradlew :app:testDebugUnitTest --no-daemon
 
 # 変換ベンチマーク単体の実行
@@ -86,7 +86,7 @@
 - 本アプリは `:app` 単一モジュール（Jetpack Compose + 純粋 Kotlin 変換エンジン）です。設計と拡張ルールは [`ARCHITECTURE.md`](ARCHITECTURE.md) を参照してください。
 - 上流のネイティブ C++/JNI ライブラリ（`louds_native.cpp`、GGUF 推論、Vulkan reranker）や外部 Mushroom AIDL 連携は、NDK 依存を避けオフライン保守性を高めるため含めていません（`ConverterNativeBridge` は常に利用不可を返し、全変換が純粋 Kotlin 経路で動作します）。
 - **上流クレジット**: 本プロジェクトは [KazumaProject/JapaneseKeyboard](https://github.com/KazumaProject/JapaneseKeyboard) を出発点に再構築した派生プロジェクトです。同梱辞書および第三者ライブラリのライセンスは [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) にまとめています。
-- `.github/workflows/` 配下には上流由来のワークフロー定義が残っている場合があります（上流とは構造が異なるため `git merge` による自動統合は推奨しません）。
+- `.github/workflows/` には `:app` ビルド・テスト用の `ci.yml` と、上流リリースの通知確認用 `watch-upstream-releases.yml` を配置しています（上流とは構造が異なるため `git merge` による自動統合は禁止です）。
 
 ---
 

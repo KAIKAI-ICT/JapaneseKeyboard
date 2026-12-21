@@ -1248,8 +1248,8 @@ fun SettingsScreen(
                 )
                 HorizontalDivider()
                 SettingSwitchRow(
-                    title = "かな読み日付・時刻変換 (D / D2)",
-                    subtitle = "「あか→1/2」「あわあか→10/12・10:12」などかな行の数字読みから日付・時刻を生成",
+                    title = "かな読み・数字の日付・時刻変換 (D / D2)",
+                    subtitle = "1〜4文字のかなや1〜4・6〜8桁の数字から月・日・時・分・半・西暦日付（例：な→5月/5時/5分、930→9時半、20260512）を生成",
                     checked = settings.showKanaDateTimeCandidates,
                     testTag = "switch_kana_datetime",
                     onCheckedChange = { viewModel.setBoolSetting("kana_datetime", it) }

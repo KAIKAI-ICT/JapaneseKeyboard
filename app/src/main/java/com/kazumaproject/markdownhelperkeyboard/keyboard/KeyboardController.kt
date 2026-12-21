@@ -5,10 +5,12 @@ import com.kazumaproject.core.domain.extensions.hiraganaToHalfWidthKatakana
 import com.kazumaproject.core.domain.extensions.hiraganaToKatakana
 import com.kazumaproject.markdownhelperkeyboard.candidate_order.model.CandidateOrderScope
 import com.kazumaproject.markdownhelperkeyboard.clipboard_history.database.ClipboardHistoryItem
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_DATE
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_HALF_WIDTH_KATAKANA
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_KANA_LITERAL
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_KATAKANA
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_PARTIAL
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_TIME
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_USER_TEMPLATE
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.JapaneseConversionEngine
@@ -18,6 +20,7 @@ import com.kazumaproject.markdownhelperkeyboard.custom_extensions.conversion.Com
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.conversion.ConversionSegmentAdjuster
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.conversion.LiveConversionPolicy
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.conversion.SpaceCharacterPolicy
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.datetime.KanaReadingDateTimeConverter
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.delete.BackspaceGestureCoordinator
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.delete.DeleteHapticType
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.delete.EditorTextConnection
@@ -164,6 +167,7 @@ class KeyboardController(
 
     private var currentSettings = SumireSettings()
     private var currentPrivacyState = InputPrivacyState()
+    private var currentEditorInputClass: Int = InputPrivacyPolicy.TYPE_CLASS_TEXT
     private var convertJob: Job? = null
     private var nextWordJob: Job? = null
     private var target: ImeTarget? = null
@@ -368,6 +372,8 @@ class KeyboardController(
     ) {
         val privacy = InputPrivacyPolicy.evaluate(inputType = inputType, imeOptions = imeOptions)
         currentPrivacyState = privacy
+        val inputClass = inputType and InputPrivacyPolicy.TYPE_MASK_CLASS
+        currentEditorInputClass = if (inputClass == 0) InputPrivacyPolicy.TYPE_CLASS_TEXT else inputClass
         if (privacy.isPrivateInput) {
             previousWordForBigram = ""
             clearNextWordSuggestions()
@@ -392,7 +398,28 @@ class KeyboardController(
 
     fun onNumberPadKey(spec: NumberPadKeySpec, dir: NumberPadFlickDirection) {
         val out = numberPadCoordinator.resolveKeyOutput(spec, dir)
-        commitDirectText(out)
+        if (shouldComposeDirectDigit(out)) {
+            appendDirectDigit(out)
+        } else {
+            commitDirectText(out)
+        }
+    }
+
+    private fun shouldComposeDirectDigit(text: String): Boolean {
+        if (!currentSettings.showKanaDateTimeCandidates) return false
+        if (currentPrivacyState.isPasswordField) return false
+        if (currentEditorInputClass != InputPrivacyPolicy.TYPE_CLASS_TEXT) return false
+        if (_state.value.mode == KeyboardInputMode.QWERTY_ENGLISH) return false
+        if (text.isEmpty() || !text.all(KanaReadingDateTimeConverter::isHalfOrFullDigit)) return false
+        val curReading = _state.value.composingReading
+        return curReading.isEmpty() || curReading.all(KanaReadingDateTimeConverter::isHalfOrFullDigit)
+    }
+
+    private fun appendDirectDigit(digits: String) {
+        toggleEngine.reset()
+        clearUndo()
+        val newReading = _state.value.composingReading + digits
+        updateComposing(newReading, "", rawRomaji = "", togglePending = false)
     }
 
     fun toggleNumberPadFullWidth() {
@@ -700,10 +727,13 @@ class KeyboardController(
     }
 
     fun onQwertyDigitChar(digit: Char) {
+        val out = digit.toString()
         if (_state.value.qwertySubMode == QwertySubMode.LETTERS) {
             onRomajiChar(digit)
+        } else if (shouldComposeDirectDigit(out)) {
+            appendDirectDigit(out)
         } else {
-            commitDirectText(digit.toString())
+            commitDirectText(out)
         }
     }
 
@@ -1149,8 +1179,11 @@ class KeyboardController(
                 }
             }
         }
+        val isPureDigitDateTime = (candidate.type == CANDIDATE_TYPE_DATE || candidate.type == CANDIDATE_TYPE_TIME) &&
+            KanaReadingDateTimeConverter.isPureDigitString(learnedReading)
         if (currentSettings.enableLearning &&
             currentPrivacyState.allowLearning &&
+            !isPureDigitDateTime &&
             learnedReading.isNotEmpty() &&
             commit.isNotEmpty()
         ) {

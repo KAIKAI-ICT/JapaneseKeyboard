@@ -115,9 +115,22 @@ class JapaneseConversionEngine(
             )
         }
 
+        var hasExactLexicalHit = templates.isNotEmpty()
+        if (settings.enableLearning) {
+            val learnedExactCheck = candidates.any { it.type == CANDIDATE_TYPE_LEARNED_DICTIONARY && it.isManualLearnedScore }
+            if (learnedExactCheck) hasExactLexicalHit = true
+        }
+        if (userWords.any { it.reading == input }) {
+            hasExactLexicalHit = true
+        }
+
         // 4. Date / Era / Time candidates
         if (settings.showDateEraCandidates) {
-            candidates += DateCandidateGenerator.generate(input)
+            val dateEraCandidates = DateCandidateGenerator.generate(input)
+            if (dateEraCandidates.isNotEmpty()) {
+                hasExactLexicalHit = true
+                candidates += dateEraCandidates
+            }
         }
 
         // 5. Calculation & Formula ([文字] / [TeX]) candidates
@@ -137,6 +150,7 @@ class JapaneseConversionEngine(
             val ngramScorer = if (settings.ngramScoringEnabled) dictStore.ngramScorer else null
             if (sys != null) {
                 val exactHits = sys.exactSearch(input, limit = 32)
+                if (exactHits.isNotEmpty()) hasExactLexicalHit = true
                 exactHits.forEach { hit ->
                     val lid = posTable?.leftId(hit.posIndex, LatticeEdge.DEFAULT_POS_ID)
                         ?: LatticeEdge.DEFAULT_POS_ID
@@ -204,7 +218,9 @@ class JapaneseConversionEngine(
                 }
             } else {
                 // Fast fallback common Japanese lexicon while system dictionary loads in background
-                FAST_FALLBACK_LEXICON[input]?.forEachIndexed { idx, word ->
+                val fallbackHits = FAST_FALLBACK_LEXICON[input]
+                if (!fallbackHits.isNullOrEmpty()) hasExactLexicalHit = true
+                fallbackHits?.forEachIndexed { idx, word ->
                     candidates += Candidate(
                         string = word,
                         type = CANDIDATE_TYPE_EXACT_DICTIONARY,
@@ -550,11 +566,12 @@ class JapaneseConversionEngine(
             deduped.take(80)
         }
 
-        KanaReadingDateTimeConverter.appendDateTimeAfterNormalCandidates(
+        KanaReadingDateTimeConverter.mergeDateTimeCandidates(
             normalCandidates = baseCandidates,
             reading = input,
             enabled = settings.showKanaDateTimeCandidates,
-            isEnglishMode = isEnglishMode
+            isEnglishMode = isEnglishMode,
+            hasExactLexicalHit = hasExactLexicalHit
         )
     }
 

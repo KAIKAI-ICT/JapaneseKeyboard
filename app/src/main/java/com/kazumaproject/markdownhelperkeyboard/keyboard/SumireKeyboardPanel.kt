@@ -1209,17 +1209,24 @@ private fun rememberCandidateEdgeJumpModifier(
                     else -> null
                 }
                 gestureState.reset()
-                if (alreadyTarget == null && resolvedTarget != null) {
-                    latestOnHaptic()
-                }
                 if (resolvedTarget != null) {
-                    jumpTarget = resolvedTarget
-                    jumpNonce++
-                    if ((resolvedTarget == CandidateEdgeJumpTarget.TAIL && available.x > 0f) ||
-                        (resolvedTarget == CandidateEdgeJumpTarget.HEAD && available.x < 0f)
-                    ) {
-                        return Velocity(available.x, 0f)
+                    val needsJump = when (resolvedTarget) {
+                        CandidateEdgeJumpTarget.TAIL -> latestCanScrollForward()
+                        CandidateEdgeJumpTarget.HEAD -> latestCanScrollBackward()
                     }
+                    if (alreadyTarget == null) {
+                        latestOnHaptic()
+                    }
+                    if (needsJump) {
+                        jumpTarget = resolvedTarget
+                        jumpNonce++
+                    }
+                }
+                if (resolvedTarget != null &&
+                    ((resolvedTarget == CandidateEdgeJumpTarget.TAIL && available.x > 0f) ||
+                        (resolvedTarget == CandidateEdgeJumpTarget.HEAD && available.x < 0f))
+                ) {
+                    return Velocity(available.x, 0f)
                 }
                 return Velocity.Zero
             }
@@ -1388,15 +1395,23 @@ private fun CandidateStripBar(
                         canScrollForward = { candidateGridState.canScrollForward },
                         canScrollBackward = { candidateGridState.canScrollBackward },
                         scrollToHead = {
-                            candidateGridState.animateScrollToItem(0)
-                            if (candidateGridState.canScrollBackward) {
+                            if (candidateGridState.firstVisibleItemIndex > 12) {
                                 candidateGridState.scrollToItem(0)
+                            } else {
+                                candidateGridState.animateScrollToItem(0)
+                                if (candidateGridState.canScrollBackward) {
+                                    candidateGridState.scrollToItem(0)
+                                }
                             }
                         },
                         scrollToTail = { lastIdx ->
-                            candidateGridState.animateScrollToItem(lastIdx)
-                            if (candidateGridState.canScrollForward) {
+                            if (lastIdx - candidateGridState.firstVisibleItemIndex > 12) {
                                 candidateGridState.scrollToItem(lastIdx)
+                            } else {
+                                candidateGridState.animateScrollToItem(lastIdx)
+                                if (candidateGridState.canScrollForward) {
+                                    candidateGridState.scrollToItem(lastIdx)
+                                }
                             }
                         }
                     )
@@ -1457,15 +1472,23 @@ private fun CandidateStripBar(
                         canScrollForward = { candidateListState.canScrollForward },
                         canScrollBackward = { candidateListState.canScrollBackward },
                         scrollToHead = {
-                            candidateListState.animateScrollToItem(0)
-                            if (candidateListState.canScrollBackward) {
+                            if (candidateListState.firstVisibleItemIndex > 12) {
                                 candidateListState.scrollToItem(0)
+                            } else {
+                                candidateListState.animateScrollToItem(0)
+                                if (candidateListState.canScrollBackward) {
+                                    candidateListState.scrollToItem(0)
+                                }
                             }
                         },
                         scrollToTail = { lastIdx ->
-                            candidateListState.animateScrollToItem(lastIdx)
-                            if (candidateListState.canScrollForward) {
+                            if (lastIdx - candidateListState.firstVisibleItemIndex > 12) {
                                 candidateListState.scrollToItem(lastIdx)
+                            } else {
+                                candidateListState.animateScrollToItem(lastIdx)
+                                if (candidateListState.canScrollForward) {
+                                    candidateListState.scrollToItem(lastIdx)
+                                }
                             }
                         }
                     )

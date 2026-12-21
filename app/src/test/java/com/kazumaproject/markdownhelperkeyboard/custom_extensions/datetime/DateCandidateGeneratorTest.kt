@@ -44,14 +44,14 @@ class DateCandidateGeneratorTest {
     @Test
     fun featureD2AndFeatureETogglesAreIndependent() {
         val base = listOf(Candidate("明日", CANDIDATE_TYPE_EXACT_DICTIONARY, 2u, 100, yomi = "あす"))
-        // "あす" -> 13 -> valid date 1/3 ("1/3", "1月3日") when D/D2 is ON even if E is OFF
+        // "あす" -> 13 -> valid date 1/3 ("1/3", "1月3日", "13日") and time ("13時", "13分") when D/D2 is ON even if E is OFF
         val d2OnlyForAsu = KanaReadingDateTimeConverter.appendDateTimeAfterNormalCandidates(
             normalCandidates = base,
             reading = "あす",
             enabled = true,
             isEnglishMode = false
         )
-        assertEquals(listOf("明日", "1/3", "1月3日"), d2OnlyForAsu.map { it.string })
+        assertEquals(listOf("明日", "1/3", "1月3日", "13日", "13時", "13分"), d2OnlyForAsu.map { it.string })
 
         // When D/D2 is OFF, relative E candidates for "あす" remain unaffected and D/D2 are omitted
         val eOnlyForAsu = DateCandidateGenerator.generate("あす", fixedCalendar())
