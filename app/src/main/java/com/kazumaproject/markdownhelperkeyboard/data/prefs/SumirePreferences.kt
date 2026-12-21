@@ -443,11 +443,18 @@ class SumirePreferences(private val context: Context) {
         }
     }
 
-    suspend fun restoreSettings(settings: SumireSettings) {
+    suspend fun restoreSettings(
+        settings: SumireSettings,
+        preserveRecentSymbols: Boolean = false
+    ) {
         val enabled = InputModeManager.decodeEnabledModes(settings.enabledModes.map { it.name }.toSet())
         val safeDefault = InputModeManager.resolveValidMode(settings.defaultMode, enabled)
         val profile = settings.customThemeProfile.normalized()
-        val encodedSymbols = RecentSymbolHistoryManager.encodeJson(settings.recentSymbols)
+        val encodedSymbols = if (preserveRecentSymbols) {
+            null
+        } else {
+            RecentSymbolHistoryManager.encodeJson(settings.recentSymbols)
+        }
         context.sumireDataStore.edit { prefs ->
             prefs[Keys.THEME_PRESET] = settings.themePreset.name
             prefs[Keys.CUSTOM_THEME_BG_COLOR] = profile.backgroundArgb
@@ -504,7 +511,9 @@ class SumirePreferences(private val context: Context) {
             prefs[Keys.ENABLE_LEARNING] = settings.enableLearning
             prefs[Keys.ENABLE_EMOJI_KAOMOJI] = settings.enableEmojiAndKaomoji
             prefs[Keys.SHOW_TEMPLATE_PASSWORDS_BY_DEFAULT] = settings.showTemplatePasswordsByDefault
-            prefs[Keys.RECENT_SYMBOLS_JSON] = encodedSymbols
+            if (encodedSymbols != null) {
+                prefs[Keys.RECENT_SYMBOLS_JSON] = encodedSymbols
+            }
         }
     }
 }

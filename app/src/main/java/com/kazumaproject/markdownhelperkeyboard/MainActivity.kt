@@ -34,6 +34,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -93,7 +94,8 @@ class MainActivity : ComponentActivity() {
                 SumireMainScaffold(
                     viewModel = viewModel,
                     useNavRail = windowSizeClass.widthSizeClass != WindowWidthSizeClass.Compact,
-                    openSettingsRequestKey = openSettingsNonce
+                    openSettingsRequestKey = openSettingsNonce,
+                    onFinishRequested = { finish() }
                 )
             }
         }
@@ -116,7 +118,8 @@ class MainActivity : ComponentActivity() {
 private fun SumireMainScaffold(
     viewModel: SumireViewModel,
     useNavRail: Boolean,
-    openSettingsRequestKey: Int
+    openSettingsRequestKey: Int,
+    onFinishRequested: () -> Unit
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -124,6 +127,9 @@ private fun SumireMainScaffold(
     val snackbarHostState = remember { SnackbarHostState() }
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
+    var settingsHasUnsavedChanges by remember { mutableStateOf(false) }
+    var pendingRouteFromSettings by remember { mutableStateOf<Any?>(null) }
+    var settingsExitRequestKey by remember { mutableIntStateOf(0) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -153,7 +159,7 @@ private fun SumireMainScaffold(
         )
     }
 
-    fun navigateTo(route: Any) {
+    fun navigateToDirect(route: Any) {
         navController.navigate(route) {
             popUpTo(navController.graph.findStartDestination().id) {
                 saveState = true
@@ -161,6 +167,16 @@ private fun SumireMainScaffold(
             launchSingleTop = true
             restoreState = true
         }
+    }
+
+    fun navigateTo(route: Any) {
+        val isOnSettings = currentDestination?.hasRoute(SettingsRoute::class) == true
+        if (isOnSettings && settingsHasUnsavedChanges && route::class != SettingsRoute::class) {
+            pendingRouteFromSettings = route
+            settingsExitRequestKey++
+            return
+        }
+        navigateToDirect(route)
     }
 
     DisposableEffect(viewModel, navController) {
@@ -234,7 +250,28 @@ private fun SumireMainScaffold(
                     ClipboardScreen(viewModel = viewModel)
                 }
                 composable<SettingsRoute> {
-                    SettingsScreen(viewModel = viewModel)
+                    SettingsScreen(
+                        viewModel = viewModel,
+                        externalExitRequestKey = settingsExitRequestKey,
+                        onUnsavedChangesChanged = { settingsHasUnsavedChanges = it },
+                        onExternalExitConfirmed = {
+                            val target = pendingRouteFromSettings
+                            pendingRouteFromSettings = null
+                            settingsHasUnsavedChanges = false
+                            if (target != null) {
+                                navigateToDirect(target)
+                            }
+                        },
+                        onExternalExitCancelled = {
+                            pendingRouteFromSettings = null
+                        },
+                        onBackConfirmed = {
+                            settingsHasUnsavedChanges = false
+                            if (!navController.popBackStack()) {
+                                onFinishRequested()
+                            }
+                        }
+                    )
                 }
             }
         }

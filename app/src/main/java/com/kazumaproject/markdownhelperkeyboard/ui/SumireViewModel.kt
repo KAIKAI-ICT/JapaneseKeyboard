@@ -652,6 +652,13 @@ class SumireViewModel(
     fun setSpaceSwipeStepDp(stepDp: Float) = viewModelScope.launch { preferences.updateSpaceSwipeStepDp(stepDp) }
     fun setBoolSetting(key: String, value: Boolean) = viewModelScope.launch { preferences.updateBooleanSetting(key, value) }
 
+    fun saveSettings(updated: SumireSettings) {
+        viewModelScope.launch {
+            preferences.restoreSettings(updated, preserveRecentSymbols = true)
+            showMessage("設定を保存しました")
+        }
+    }
+
     class Factory(private val app: SumireApplication) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T = SumireViewModel(app) as T

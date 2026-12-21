@@ -1,6 +1,7 @@
 package com.kazumaproject.markdownhelperkeyboard.ui.screens
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -59,6 +60,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,11 +84,15 @@ import com.kazumaproject.markdownhelperkeyboard.custom_extensions.privacy.Encryp
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.qwerty.QwertyAbcOffRomajiBehavior
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.qwerty.QwertyFlickUpMode
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.theme.CustomThemeColorSlot
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.theme.CustomThemePaletteBuilder
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.theme.CustomThemeProfile
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.KanaKatakanaSwitchMode
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.KeyboardInputMode
+import com.kazumaproject.markdownhelperkeyboard.data.prefs.SumireSettings
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.SumireThemePreset
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.TenKeyInputStyle
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.TenKeyLeftKeyAction
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.touch.TouchOffsetResolver
 import com.kazumaproject.markdownhelperkeyboard.ui.SumireViewModel
 import com.kazumaproject.markdownhelperkeyboard.ui.components.ExportModeChoiceDialog
 import com.kazumaproject.markdownhelperkeyboard.ui.components.PassphrasePromptDialog
@@ -112,14 +119,112 @@ private data class SwitchItemSpec(
     val categories: Set<SettingsCategory>
 )
 
+private fun SumireSettings.matchesEditableFields(other: SumireSettings): Boolean =
+    copy(recentSymbols = emptyList()) == other.copy(recentSymbols = emptyList())
+
+private fun applyBooleanSettingToDraft(
+    current: SumireSettings,
+    key: String,
+    value: Boolean
+): SumireSettings = when (key) {
+    "popup" -> current.copy(showKeyPopup = value)
+    "flick_cross_guide" -> current.copy(showFlickCrossGuide = value)
+    "haptic" -> current.copy(hapticFeedback = value)
+    "sound" -> current.copy(soundFeedback = value)
+    "live_conversion" -> current.copy(liveConversionEnabled = value)
+    "next_word_prediction" -> current.copy(nextWordPredictionEnabled = value)
+    "kana_typo_correction" -> current.copy(kanaTypoCorrectionEnabled = value)
+    "ngram_scoring" -> current.copy(ngramScoringEnabled = value)
+    "english_spell_correction" -> current.copy(englishSpellCorrectionEnabled = value)
+    "space_swipe_cursor" -> current.copy(spaceSwipeCursorEnabled = value)
+    "show_voice_input" -> current.copy(showVoiceInputButton = value)
+    "auto_clipboard_capture" -> current.copy(autoClipboardCaptureEnabled = value)
+    "english_auto_cap" -> current.copy(englishAutoCapitalize = value)
+    "english_double_space" -> current.copy(englishDoubleSpacePeriod = value)
+    "delete_left" -> current.copy(deleteKeyFlickLeft = value)
+    "delete_up" -> current.copy(deleteKeyFlickUp = value)
+    "delete_down" -> current.copy(deleteKeyFlickDown = value)
+    "formula" -> current.copy(showFormulaCandidates = value)
+    "calc" -> current.copy(showCalculationCandidates = value)
+    "date" -> current.copy(showDateEraCandidates = value)
+    "kana_datetime" -> current.copy(showKanaDateTimeCandidates = value)
+    "markdown" -> current.copy(showMarkdownToolbar = value)
+    "toolbar_mode_chip" -> current.copy(showToolbarModeChip = value)
+    "numpad_fullwidth" -> current.copy(numberPadFullWidthDigits = value)
+    "kana_full_width_space" -> current.copy(kanaFullWidthSpace = value)
+    "qwerty_number_row" -> current.copy(showQwertyNumberRow = value)
+    "candidate_two_rows" -> current.copy(candidateBarTwoRows = value)
+    "learning" -> current.copy(enableLearning = value)
+    "emoji" -> current.copy(enableEmojiAndKaomoji = value)
+    "show_template_passwords" -> current.copy(showTemplatePasswordsByDefault = value)
+    else -> current
+}
+
 @Composable
 fun SettingsScreen(
     viewModel: SumireViewModel,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    externalExitRequestKey: Int = 0,
+    onUnsavedChangesChanged: (Boolean) -> Unit = {},
+    onExternalExitConfirmed: () -> Unit = {},
+    onExternalExitCancelled: () -> Unit = {},
+    onBackConfirmed: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val persistedSettings by viewModel.settings.collectAsStateWithLifecycle()
+    var settings by remember { mutableStateOf(persistedSettings) }
+    var hasUnsavedChanges by remember { mutableStateOf(false) }
+    var showUnsavedDialog by remember { mutableStateOf(false) }
+    var pendingExitFromBack by remember { mutableStateOf(false) }
+    var pendingExitFromExternal by remember { mutableStateOf(false) }
+
+    LaunchedEffect(persistedSettings) {
+        if (!hasUnsavedChanges) {
+            settings = persistedSettings
+        }
+    }
+
+    LaunchedEffect(hasUnsavedChanges) {
+        onUnsavedChangesChanged(hasUnsavedChanges)
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { onUnsavedChangesChanged(false) }
+    }
+
+    LaunchedEffect(externalExitRequestKey) {
+        if (externalExitRequestKey > 0 && hasUnsavedChanges) {
+            pendingExitFromExternal = true
+            pendingExitFromBack = false
+            showUnsavedDialog = true
+        }
+    }
+
+    BackHandler(enabled = hasUnsavedChanges) {
+        pendingExitFromBack = true
+        pendingExitFromExternal = false
+        showUnsavedDialog = true
+    }
+
+    fun updateDraft(transform: (SumireSettings) -> SumireSettings) {
+        val updated = transform(settings)
+        settings = updated
+        hasUnsavedChanges = !updated.matchesEditableFields(persistedSettings)
+    }
+
+    fun saveDraft() {
+        viewModel.saveSettings(settings)
+        hasUnsavedChanges = false
+        onUnsavedChangesChanged(false)
+    }
+
+    fun discardDraft() {
+        settings = persistedSettings
+        hasUnsavedChanges = false
+        onUnsavedChangesChanged(false)
+    }
+
     val systemDark = isSystemInDarkTheme()
     val activePalette = remember(settings.themePreset, systemDark, settings.customThemeProfile) {
         paletteForPreset(settings.themePreset, systemDark, settings.customThemeProfile)
@@ -165,7 +270,7 @@ fun SettingsScreen(
         if (uri != null) {
             scope.launch {
                 val report = viewModel.repository.exportFullBackupWithReport(
-                    settings = settings,
+                    settings = persistedSettings,
                     includeSensitiveTemplates = false
                 )
                 context.contentResolver.openOutputStream(uri)?.use { it.write(report.json.toByteArray()) }
@@ -187,7 +292,7 @@ fun SettingsScreen(
         if (uri != null && !pass.isNullOrEmpty()) {
             scope.launch {
                 runCatching {
-                    val encrypted = viewModel.repository.exportFullBackupEncrypted(settings, pass)
+                    val encrypted = viewModel.repository.exportFullBackupEncrypted(persistedSettings, pass)
                     context.contentResolver.openOutputStream(uri)?.use { it.write(encrypted.toByteArray()) }
                 }.onSuccess {
                     Toast.makeText(context, "暗号化バックアップ（パスワード含む）を保存しました", Toast.LENGTH_LONG).show()
@@ -790,7 +895,7 @@ fun SettingsScreen(
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { viewModel.setThemePreset(preset) }
+                                    .clickable { updateDraft { it.copy(themePreset = preset) } }
                                     .testTag("theme_preset_${preset.name}")
                             ) {
                                 Row(
@@ -835,7 +940,9 @@ fun SettingsScreen(
                             sideColumnWeight = settings.tenKeySideColumnWeight,
                             keyHeightDp = settings.keyHeightDp,
                             onEditSlot = { slot -> editingColorSlot = slot },
-                            onReset = { viewModel.resetCustomThemeProfile() }
+                            onReset = {
+                                updateDraft { it.copy(customThemeProfile = CustomThemeProfile.DEFAULT) }
+                            }
                         )
                     }
                 }
@@ -856,7 +963,9 @@ fun SettingsScreen(
                                 subtitle = item.subtitle,
                                 checked = item.checked,
                                 testTag = item.testTag,
-                                onCheckedChange = { viewModel.setBoolSetting(item.prefKey, it) }
+                                onCheckedChange = { checked ->
+                                    updateDraft { applyBooleanSettingToDraft(it, item.prefKey, checked) }
+                                }
                             )
                         }
                     }
@@ -870,7 +979,9 @@ fun SettingsScreen(
                                 subtitle = item.subtitle,
                                 checked = item.checked,
                                 testTag = item.testTag,
-                                onCheckedChange = { viewModel.setBoolSetting(item.prefKey, it) }
+                                onCheckedChange = { checked ->
+                                    updateDraft { applyBooleanSettingToDraft(it, item.prefKey, checked) }
+                                }
                             )
                         }
                     }
@@ -897,7 +1008,13 @@ fun SettingsScreen(
                                         value = isEnabled,
                                         enabled = !isEnabled || canToggleOff,
                                         role = Role.Switch,
-                                        onValueChange = { checked -> viewModel.setModeEnabled(mode, checked) }
+                                        onValueChange = { checked ->
+                                            updateDraft { cur ->
+                                                val updatedModes = InputModeManager.setModeEnabled(cur.enabledModes, mode, checked)
+                                                val safeDefault = InputModeManager.resolveValidMode(cur.defaultMode, updatedModes)
+                                                cur.copy(enabledModes = updatedModes, defaultMode = safeDefault)
+                                            }
+                                        }
                                     )
                                     .padding(vertical = 4.dp, horizontal = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -935,7 +1052,11 @@ fun SettingsScreen(
                                 FilterChip(
                                     selected = settings.defaultMode == mode,
                                     enabled = mode in settings.enabledModes,
-                                    onClick = { viewModel.setDefaultMode(mode) },
+                                    onClick = {
+                                        updateDraft { cur ->
+                                            if (mode in cur.enabledModes) cur.copy(defaultMode = mode) else cur
+                                        }
+                                    },
                                     label = { Text(mode.label) },
                                     modifier = Modifier.testTag("default_mode_chip_${mode.name}")
                                 )
@@ -949,7 +1070,7 @@ fun SettingsScreen(
                             TenKeyInputStyle.entries.forEach { style ->
                                 FilterChip(
                                     selected = settings.tenKeyInputStyle == style,
-                                    onClick = { viewModel.setTenKeyInputStyle(style) },
+                                    onClick = { updateDraft { it.copy(tenKeyInputStyle = style) } },
                                     label = { Text(style.label) },
                                     modifier = Modifier.testTag("tenkey_input_style_${style.name}")
                                 )
@@ -975,7 +1096,7 @@ fun SettingsScreen(
                             TenKeyLeftKeyAction.entries.forEach { action ->
                                 FilterChip(
                                     selected = settings.tenKeyLeftKeyAction == action,
-                                    onClick = { viewModel.setTenKeyLeftKeyAction(action) },
+                                    onClick = { updateDraft { it.copy(tenKeyLeftKeyAction = action) } },
                                     label = { Text(action.label) },
                                     modifier = Modifier.testTag("tenkey_left_key_${action.name}")
                                 )
@@ -1018,7 +1139,7 @@ fun SettingsScreen(
                                         KanaKatakanaSwitchMode.entries.forEach { kMode ->
                                             FilterChip(
                                                 selected = settings.kanaKatakanaSwitchMode == kMode,
-                                                onClick = { viewModel.setKanaKatakanaSwitchMode(kMode) },
+                                                onClick = { updateDraft { it.copy(kanaKatakanaSwitchMode = kMode) } },
                                                 label = { Text(kMode.label) },
                                                 modifier = Modifier.testTag("kana_katakana_switch_mode_${kMode.name}")
                                             )
@@ -1044,7 +1165,7 @@ fun SettingsScreen(
                                         QwertyAbcOffRomajiBehavior.entries.forEach { behavior ->
                                             FilterChip(
                                                 selected = settings.qwertyAbcOffRomajiBehavior == behavior,
-                                                onClick = { viewModel.setQwertyAbcOffRomajiBehavior(behavior) },
+                                                onClick = { updateDraft { it.copy(qwertyAbcOffRomajiBehavior = behavior) } },
                                                 label = { Text(behavior.label) },
                                                 modifier = Modifier.testTag("qwerty_abc_off_romaji_${behavior.name}")
                                             )
@@ -1074,7 +1195,7 @@ fun SettingsScreen(
                                         QwertyFlickUpMode.entries.forEach { flickUpMode ->
                                             FilterChip(
                                                 selected = settings.qwertyFlickUpMode == flickUpMode,
-                                                onClick = { viewModel.setQwertyFlickUpMode(flickUpMode) },
+                                                onClick = { updateDraft { it.copy(qwertyFlickUpMode = flickUpMode) } },
                                                 label = { Text(flickUpMode.label) },
                                                 modifier = Modifier.testTag("qwerty_flick_up_mode_${flickUpMode.name}")
                                             )
@@ -1103,7 +1224,9 @@ fun SettingsScreen(
                                             subtitle = item.subtitle,
                                             checked = item.checked,
                                             testTag = item.testTag,
-                                            onCheckedChange = { viewModel.setBoolSetting(item.prefKey, it) }
+                                            onCheckedChange = { checked ->
+                                                updateDraft { applyBooleanSettingToDraft(it, item.prefKey, checked) }
+                                            }
                                         )
                                     }
                                 }
@@ -1140,7 +1263,7 @@ fun SettingsScreen(
                                 valueRange = 40f..68f,
                                 valueLabel = "${settings.keyHeightDp.roundToInt()} dp",
                                 sliderTestTag = "key_height_slider",
-                                onValueChange = { viewModel.setKeyHeight(it) }
+                                onValueChange = { h -> updateDraft { it.copy(keyHeightDp = h.coerceIn(40f, 68f)) } }
                             )
                         }
                         if (showSideColumnWeight) {
@@ -1156,7 +1279,7 @@ fun SettingsScreen(
                                 resetTestTag = "reset_side_column_weight_button",
                                 onValueChange = {
                                     val stepped = (it * 20f).roundToInt() / 20f
-                                    viewModel.setTenKeySideColumnWeight(stepped)
+                                    updateDraft { cur -> cur.copy(tenKeySideColumnWeight = stepped.coerceIn(0.65f, 1.30f)) }
                                 }
                             )
                         }
@@ -1168,7 +1291,7 @@ fun SettingsScreen(
                                 valueRange = 18f..52f,
                                 valueLabel = "${settings.flickSensitivityDp.roundToInt()} dp",
                                 sliderTestTag = "flick_sensitivity_slider",
-                                onValueChange = { viewModel.setFlickSensitivity(it) }
+                                onValueChange = { s -> updateDraft { it.copy(flickSensitivityDp = s.coerceIn(18f, 52f)) } }
                             )
                         }
                         if (showDeleteLongFlick) {
@@ -1179,7 +1302,7 @@ fun SettingsScreen(
                                 valueRange = 24f..96f,
                                 valueLabel = "${settings.deleteKeyLongFlickExtraDp.roundToInt()} dp",
                                 sliderTestTag = "delete_long_flick_extra_slider",
-                                onValueChange = { viewModel.setDeleteLongFlickExtraDp(it) }
+                                onValueChange = { d -> updateDraft { it.copy(deleteKeyLongFlickExtraDp = d.coerceIn(24f, 96f)) } }
                             )
                         }
                         if (showSpaceSwipeStep) {
@@ -1190,7 +1313,7 @@ fun SettingsScreen(
                                 valueRange = 8f..32f,
                                 valueLabel = "${settings.spaceSwipeStepDp.roundToInt()} dp",
                                 sliderTestTag = "space_swipe_step_slider",
-                                onValueChange = { viewModel.setSpaceSwipeStepDp(it) }
+                                onValueChange = { s -> updateDraft { it.copy(spaceSwipeStepDp = s.coerceIn(8f, 32f)) } }
                             )
                         }
                     }
@@ -1216,7 +1339,16 @@ fun SettingsScreen(
                                 )
                             }
                             TextButton(
-                                onClick = { viewModel.resetKeyboardPosition() },
+                                onClick = {
+                                    updateDraft {
+                                        it.copy(
+                                            keyboardBottomOffsetDp = KeyboardPositionSpec.DEFAULT_BOTTOM_OFFSET_DP,
+                                            keyboardSideMarginDp = KeyboardPositionSpec.DEFAULT_SIDE_MARGIN_DP,
+                                            keyboardHorizontalAlignment = KeyboardHorizontalAlignment.CENTER,
+                                            oneHandedMode = OneHandedMode.OFF
+                                        )
+                                    }
+                                },
                                 enabled = !isDefaultPosition,
                                 modifier = Modifier.testTag("reset_keyboard_position_button")
                             ) {
@@ -1234,8 +1366,8 @@ fun SettingsScreen(
                                 valueLabel = "${settings.keyboardBottomOffsetDp.roundToInt()} dp",
                                 sliderTestTag = "keyboard_bottom_offset_slider",
                                 onValueChange = {
-                                    val stepped = (it / 2f).roundToInt() * 2f
-                                    viewModel.setKeyboardBottomOffsetDp(stepped)
+                                    val stepped = KeyboardPositionSpec.clampBottomOffsetDp((it / 2f).roundToInt() * 2f)
+                                    updateDraft { cur -> cur.copy(keyboardBottomOffsetDp = stepped) }
                                 }
                             )
                         }
@@ -1249,8 +1381,8 @@ fun SettingsScreen(
                                 valueLabel = "${settings.keyboardSideMarginDp.roundToInt()} dp",
                                 sliderTestTag = "keyboard_side_margin_slider",
                                 onValueChange = {
-                                    val stepped = (it / 2f).roundToInt() * 2f
-                                    viewModel.setKeyboardSideMarginDp(stepped)
+                                    val stepped = KeyboardPositionSpec.clampSideMarginDp((it / 2f).roundToInt() * 2f)
+                                    updateDraft { cur -> cur.copy(keyboardSideMarginDp = stepped) }
                                 }
                             )
                         }
@@ -1260,7 +1392,7 @@ fun SettingsScreen(
                                 KeyboardHorizontalAlignment.entries.forEach { alignment ->
                                     FilterChip(
                                         selected = settings.keyboardHorizontalAlignment == alignment,
-                                        onClick = { viewModel.setKeyboardHorizontalAlignment(alignment) },
+                                        onClick = { updateDraft { it.copy(keyboardHorizontalAlignment = alignment) } },
                                         label = { Text(alignment.label) },
                                         modifier = Modifier.testTag("keyboard_alignment_${alignment.name}")
                                     )
@@ -1273,7 +1405,7 @@ fun SettingsScreen(
                                 OneHandedMode.entries.forEach { oneHanded ->
                                     FilterChip(
                                         selected = settings.oneHandedMode == oneHanded,
-                                        onClick = { viewModel.setOneHandedMode(oneHanded) },
+                                        onClick = { updateDraft { it.copy(oneHandedMode = oneHanded) } },
                                         label = { Text(oneHanded.label) },
                                         modifier = Modifier.testTag("one_handed_mode_${oneHanded.name}")
                                     )
@@ -1303,7 +1435,14 @@ fun SettingsScreen(
                                 )
                             }
                             TextButton(
-                                onClick = { viewModel.resetTouchOffsetDp() },
+                                onClick = {
+                                    updateDraft {
+                                        it.copy(
+                                            touchOffsetXDp = TouchOffsetResolver.DEFAULT_OFFSET_DP,
+                                            touchOffsetYDp = TouchOffsetResolver.DEFAULT_OFFSET_DP
+                                        )
+                                    }
+                                },
                                 enabled = settings.touchOffsetXDp != 0f || settings.touchOffsetYDp != 0f,
                                 modifier = Modifier.testTag("reset_touch_offset_button")
                             ) {
@@ -1319,7 +1458,9 @@ fun SettingsScreen(
                             steps = 23,
                             valueLabel = if (xInt > 0) "+${xInt} dp" else "${xInt} dp",
                             sliderTestTag = "touch_offset_x_slider",
-                            onValueChange = { viewModel.setTouchOffsetXDp(it.roundToInt().toFloat()) }
+                            onValueChange = { x ->
+                                updateDraft { it.copy(touchOffsetXDp = TouchOffsetResolver.clampOffsetDp(x.roundToInt().toFloat())) }
+                            }
                         )
                         val yInt = settings.touchOffsetYDp.roundToInt()
                         SettingSliderRow(
@@ -1330,7 +1471,9 @@ fun SettingsScreen(
                             steps = 23,
                             valueLabel = if (yInt > 0) "+${yInt} dp" else "${yInt} dp",
                             sliderTestTag = "touch_offset_y_slider",
-                            onValueChange = { viewModel.setTouchOffsetYDp(it.roundToInt().toFloat()) }
+                            onValueChange = { y ->
+                                updateDraft { it.copy(touchOffsetYDp = TouchOffsetResolver.clampOffsetDp(y.roundToInt().toFloat())) }
+                            }
                         )
                     }
                 }
@@ -1349,7 +1492,9 @@ fun SettingsScreen(
                             subtitle = item.subtitle,
                             checked = item.checked,
                             testTag = item.testTag,
-                            onCheckedChange = { viewModel.setBoolSetting(item.prefKey, it) }
+                            onCheckedChange = { checked ->
+                                updateDraft { applyBooleanSettingToDraft(it, item.prefKey, checked) }
+                            }
                         )
                     }
                 }
@@ -1368,7 +1513,9 @@ fun SettingsScreen(
                             subtitle = "候補を2行で並べて表示（下フリックで全画面拡張も利用できます）",
                             checked = settings.candidateBarTwoRows,
                             testTag = "switch_candidate_two_rows",
-                            onCheckedChange = { viewModel.setBoolSetting("candidate_two_rows", it) }
+                            onCheckedChange = { checked ->
+                                updateDraft { it.copy(candidateBarTwoRows = checked) }
+                            }
                         )
                         if (conversionEngineItems.isNotEmpty()) HorizontalDivider()
                     }
@@ -1381,7 +1528,9 @@ fun SettingsScreen(
                                 subtitle = item.subtitle,
                                 checked = item.checked,
                                 testTag = item.testTag,
-                                onCheckedChange = { viewModel.setBoolSetting(item.prefKey, it) }
+                                onCheckedChange = { checked ->
+                                    updateDraft { applyBooleanSettingToDraft(it, item.prefKey, checked) }
+                                }
                             )
                         }
                     }
@@ -1401,7 +1550,9 @@ fun SettingsScreen(
                             subtitle = item.subtitle,
                             checked = item.checked,
                             testTag = item.testTag,
-                            onCheckedChange = { viewModel.setBoolSetting(item.prefKey, it) }
+                            onCheckedChange = { checked ->
+                                updateDraft { applyBooleanSettingToDraft(it, item.prefKey, checked) }
+                            }
                         )
                     }
                 }
@@ -1473,6 +1624,49 @@ fun SettingsScreen(
 
             Spacer(Modifier.height(16.dp))
         }
+
+        // Sticky save / discard bar so changes only persist when explicitly saved
+        SettingsSaveBar(
+            hasUnsavedChanges = hasUnsavedChanges,
+            onDiscard = { discardDraft() },
+            onSave = { saveDraft() }
+        )
+    }
+
+    if (showUnsavedDialog) {
+        UnsavedSettingsDialog(
+            onSaveAndClose = {
+                val fromExternal = pendingExitFromExternal
+                val fromBack = pendingExitFromBack
+                showUnsavedDialog = false
+                pendingExitFromExternal = false
+                pendingExitFromBack = false
+                saveDraft()
+                when {
+                    fromExternal -> onExternalExitConfirmed()
+                    fromBack -> onBackConfirmed()
+                }
+            },
+            onDiscardAndClose = {
+                val fromExternal = pendingExitFromExternal
+                val fromBack = pendingExitFromBack
+                showUnsavedDialog = false
+                pendingExitFromExternal = false
+                pendingExitFromBack = false
+                discardDraft()
+                when {
+                    fromExternal -> onExternalExitConfirmed()
+                    fromBack -> onBackConfirmed()
+                }
+            },
+            onCancel = {
+                val fromExternal = pendingExitFromExternal
+                showUnsavedDialog = false
+                pendingExitFromExternal = false
+                pendingExitFromBack = false
+                if (fromExternal) onExternalExitCancelled()
+            }
+        )
     }
 
     if (showLicensesDialog) {
@@ -1486,7 +1680,18 @@ fun SettingsScreen(
             initialArgb = settings.customThemeProfile.colorFor(activeSlot),
             onDismiss = { editingColorSlot = null },
             onApply = { argb ->
-                viewModel.setCustomThemeColor(activeSlot, argb)
+                val normalized = CustomThemePaletteBuilder.opaqueArgb(argb)
+                updateDraft { cur ->
+                    val updatedProfile = when (activeSlot) {
+                        CustomThemeColorSlot.BACKGROUND -> cur.customThemeProfile.copy(backgroundArgb = normalized)
+                        CustomThemeColorSlot.KEY -> cur.customThemeProfile.copy(keyArgb = normalized)
+                        CustomThemeColorSlot.ACCENT -> cur.customThemeProfile.copy(accentArgb = normalized)
+                    }
+                    cur.copy(
+                        themePreset = SumireThemePreset.CUSTOM,
+                        customThemeProfile = updatedProfile
+                    )
+                }
                 editingColorSlot = null
             }
         )
@@ -1563,6 +1768,7 @@ fun SettingsScreen(
                         )
                     }.getOrNull()
                     val msg = if (report != null) {
+                        hasUnsavedChanges = false
                         "マージ復元完了: 辞書${report.userWordsCount}件 / 定型文${report.templatesCount}件 / 学習${report.learnedWordsCount}件"
                     } else {
                         "バックアップファイルの形式が正しくありません"
@@ -1581,6 +1787,7 @@ fun SettingsScreen(
                         )
                     }.getOrNull()
                     val msg = if (report != null) {
+                        hasUnsavedChanges = false
                         "上書き復元完了: 辞書${report.userWordsCount}件 / 定型文${report.templatesCount}件 / 学習${report.learnedWordsCount}件"
                     } else {
                         "バックアップファイルの形式が正しくありません"
