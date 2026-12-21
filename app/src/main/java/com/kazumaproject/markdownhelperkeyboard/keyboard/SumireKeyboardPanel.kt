@@ -435,7 +435,7 @@ fun SumireKeyboardPanel(
                 )
 
                 // 2. Optional Emoji / Kaomoji / Symbol / Edit / Templates / Clipboard / Markdown Drawer
-                AnimatedVisibility(visible = state.isSymbolDrawerOpen) {
+                if (state.isSymbolDrawerOpen) {
                     KeyboardUtilityDrawer(
                         state = state,
                         settings = settings,
@@ -5294,24 +5294,35 @@ private fun KeyboardUtilityDrawer(
         }
     }
 
-    val sortedTemplates = remember(state.userTemplates) {
-        QuickSnippetSpec.sortByRecentUsage(
-            items = state.userTemplates,
-            lastUsedAt = { it.lastUsedAt },
-            createdAt = { it.createdAt },
-            id = { it.id }
-        )
+    val isTemplatesTab = state.activeDrawerTab == DrawerTab.TEMPLATES
+    val sortedTemplates = remember(state.userTemplates, isTemplatesTab) {
+        if (!isTemplatesTab) {
+            emptyList()
+        } else {
+            QuickSnippetSpec.sortByRecentUsage(
+                items = state.userTemplates,
+                lastUsedAt = { it.lastUsedAt },
+                createdAt = { it.createdAt },
+                id = { it.id }
+            )
+        }
     }
-    val templateCategories = remember(sortedTemplates) {
-        QuickSnippetSpec.availableCategories(
-            items = sortedTemplates,
-            label = { it.label },
-            reading = { it.reading }
-        )
+    val templateCategories = remember(sortedTemplates, isTemplatesTab) {
+        if (!isTemplatesTab) {
+            emptyList()
+        } else {
+            QuickSnippetSpec.availableCategories(
+                items = sortedTemplates,
+                label = { it.label },
+                reading = { it.reading }
+            )
+        }
     }
     val activeTemplateCategory = selectedTemplateCategory?.takeIf { it in templateCategories }
-    val displayedTemplates = remember(sortedTemplates, activeTemplateCategory) {
-        if (activeTemplateCategory == null) {
+    val displayedTemplates = remember(sortedTemplates, activeTemplateCategory, isTemplatesTab) {
+        if (!isTemplatesTab) {
+            emptyList()
+        } else if (activeTemplateCategory == null) {
             sortedTemplates
         } else {
             sortedTemplates.filter {
@@ -5765,6 +5776,7 @@ private fun KeyboardUtilityDrawer(
                         ?: state.emojiGenres.firstOrNull()
                     EmojiOrSymbolGrid(
                         items = genre?.items.orEmpty(),
+                        category = SymbolCategory.EMOJI,
                         minCellWidth = 44.dp,
                         fontSizeSp = 21,
                         palette = palette,
@@ -5789,6 +5801,7 @@ private fun KeyboardUtilityDrawer(
                         ?: state.symbolGenres.firstOrNull()
                     EmojiOrSymbolGrid(
                         items = genre?.items.orEmpty(),
+                        category = SymbolCategory.SYMBOL,
                         minCellWidth = 48.dp,
                         fontSizeSp = 18,
                         palette = palette,
@@ -6484,25 +6497,33 @@ private fun RecentSymbolGrid(
 @Composable
 private fun EmojiOrSymbolGrid(
     items: List<String>,
+    category: SymbolCategory,
     minCellWidth: androidx.compose.ui.unit.Dp,
     fontSizeSp: Int,
     palette: KeyboardSkinPalette,
     onItemClick: (String) -> Unit
 ) {
+    val cellShape = remember { RoundedCornerShape(8.dp) }
+    val isEmoji = category == SymbolCategory.EMOJI
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = minCellWidth),
         verticalArrangement = Arrangement.spacedBy(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         modifier = Modifier.fillMaxSize()
     ) {
-        items(items) { item ->
-            val isWide = SymbolCatalog.isWideDisplayText(item, null)
+        items(
+            count = items.size,
+            key = { index -> index },
+            contentType = { "symbol_cell" }
+        ) { index ->
+            val item = items[index]
+            val isWide = !isEmoji && SymbolCatalog.isWideDisplayText(item, category)
             Box(
                 modifier = Modifier
                     .height(40.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(cellShape)
                     .background(palette.keyBg)
-                    .border(0.6.dp, palette.border, RoundedCornerShape(8.dp))
+                    .border(0.6.dp, palette.border, cellShape)
                     .clickable { onItemClick(item) }
                     .padding(horizontal = 4.dp),
                 contentAlignment = Alignment.Center
@@ -6525,19 +6546,25 @@ private fun KaomojiGrid(
     palette: KeyboardSkinPalette,
     onItemClick: (String) -> Unit
 ) {
+    val cellShape = remember { RoundedCornerShape(8.dp) }
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 112.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp),
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         modifier = Modifier.fillMaxSize()
     ) {
-        items(items) { kaomoji ->
+        items(
+            count = items.size,
+            key = { index -> index },
+            contentType = { "kaomoji_cell" }
+        ) { index ->
+            val kaomoji = items[index]
             Box(
                 modifier = Modifier
                     .height(40.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(cellShape)
                     .background(palette.keyBg)
-                    .border(0.6.dp, palette.border, RoundedCornerShape(8.dp))
+                    .border(0.6.dp, palette.border, cellShape)
                     .clickable { onItemClick(kaomoji) }
                     .padding(horizontal = 8.dp),
                 contentAlignment = Alignment.Center

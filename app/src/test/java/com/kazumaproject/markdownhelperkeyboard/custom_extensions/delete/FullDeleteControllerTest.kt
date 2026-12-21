@@ -9,21 +9,48 @@ import org.junit.Test
 
 class FullDeleteControllerTest {
 
+    private fun buildNonRepeatingText(length: Int, seed: String = "T"): String {
+        val sb = StringBuilder(length)
+        var index = 0
+        while (sb.length < length) {
+            sb.append(seed)
+            sb.append(index.toString(36).padStart(4, '0'))
+            sb.append(':')
+            index++
+        }
+        return sb.substring(0, length)
+    }
+
+    private fun buildNonRepeatingJapaneseText(length: Int, label: String): String {
+        val sb = StringBuilder(length)
+        var index = 0
+        while (sb.length < length) {
+            sb.append(label)
+            sb.append(index)
+            sb.append('節')
+            index++
+        }
+        return sb.substring(0, length)
+    }
+
     private class FakeEditorConnection(
         initialText: String,
         initialCursor: Int = initialText.length,
         var failAfterCalls: Int = Int.MAX_VALUE,
         var maxDeletePerCall: Int = Int.MAX_VALUE,
         var exposeDocLength: Boolean = true,
+        var exposeCursorPosition: Boolean = true,
         var maxBeforeCursorChars: Int = Int.MAX_VALUE,
         var maxAfterCursorChars: Int = Int.MAX_VALUE,
-        var maxReportedDocLength: Int = Int.MAX_VALUE
+        var maxReportedDocLength: Int = Int.MAX_VALUE,
+        var protectedPrefixLength: Int = 0,
+        var ignoreDeleteReturnTrue: Boolean = false
     ) : EditorTextConnection {
         var text: String = initialText
         var cursor: Int = initialCursor.coerceIn(0, initialText.length)
         var batchDepth: Int = 0
         var maxBatchDepthSeen: Int = 0
-        private var deleteCalls = 0
+        var deleteCallCount: Int = 0
 
         override fun beginBatchEdit() {
             batchDepth++
@@ -47,10 +74,13 @@ class FullDeleteControllerTest {
         }
 
         override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
-            deleteCalls++
-            if (deleteCalls > failAfterCalls) return false
+            deleteCallCount++
+            if (ignoreDeleteReturnTrue) return true
+            if (deleteCallCount > failAfterCalls) return false
 
-            val actualBefore = minOf(beforeLength, maxDeletePerCall, cursor)
+            val minAllowedStart = protectedPrefixLength.coerceIn(0, text.length)
+            val maxDeletableBefore = (cursor - minAllowedStart).coerceAtLeast(0)
+            val actualBefore = minOf(beforeLength, maxDeletePerCall, maxDeletableBefore)
             val actualAfter = minOf(afterLength, maxDeletePerCall, text.length - cursor)
             val beforeStart = cursor - actualBefore
             val afterEnd = cursor + actualAfter
@@ -68,6 +98,9 @@ class FullDeleteControllerTest {
 
         override fun getDocumentLength(): Int? =
             if (exposeDocLength) minOf(text.length, maxReportedDocLength) else null
+
+        override fun getCursorPosition(): Int? =
+            if (exposeCursorPosition) cursor else null
     }
 
     @Test
@@ -112,9 +145,9 @@ class FullDeleteControllerTest {
     }
 
     @Test
-    fun chunkedFullDeleteBeforeAndAfterAcrossNewlinesAndRepeatedChars() {
-        val beforePart = "1234567890\n" + "あ".repeat(25) + "\nend"
-        val afterPart = "\nnext" + "b".repeat(24) + "!tail"
+    fun chunkedFullDeleteBeforeAndAfterAcrossNewlines() {
+        val beforePart = "1234567890\n" + buildNonRepeatingJapaneseText(25, "前") + "\nend"
+        val afterPart = "\nnext" + buildNonRepeatingText(24, "N") + "!tail"
         val conn = FakeEditorConnection(beforePart + afterPart, initialCursor = beforePart.length)
         val controller = FullDeleteController(chunkSize = 10, maxChunks = 20)
 
@@ -149,7 +182,7 @@ class FullDeleteControllerTest {
 
     @Test
     fun limitReachedRestoresExactDeletedSliceOnUndo() {
-        val full = "0123456789abcdefghijABCDEFGHIJzzzzzzzzzz" // 40 chars
+        val full = "0123456789abcdefghijABCDEFGHIJ!@#$%^&*()" // 40 unique chars
         val conn = FakeEditorConnection(full, initialCursor = full.length)
         val controller = FullDeleteController(chunkSize = 10, maxChunks = 3) // max 30 chars
 
@@ -166,8 +199,7 @@ class FullDeleteControllerTest {
 
     @Test
     fun editorStallAndPartialDeleteMaintainsStrictUndoConsistency() {
-        // Editor stops deleting after 1 chunk and even on partial chunk only deletes 4 of 10 chars
-        val initial = "AAAAABBBBBCCCCCDDDDD12345"
+        val initial = "abcdefghijklmnop012345678"
         val conn = FakeEditorConnection(
             initialText = initial,
             initialCursor = initial.length,
@@ -177,10 +209,10 @@ class FullDeleteControllerTest {
         val controller = FullDeleteController(chunkSize = 10, maxChunks = 10)
 
         val res = controller.deleteAllBefore(conn)
-        // First chunk requested 10 chars from end ("DDDDD12345"), editor only deleted 6 chars ("D12345") and returned false
+        // First chunk requested 10 chars from end ("p012345678"), editor only deleted 6 chars ("345678") and returned false
         assertTrue(res.stalled)
-        assertEquals("D12345", res.deletedText)
-        assertEquals("AAAAABBBBBCCCCCDDDD", conn.text)
+        assertEquals("345678", res.deletedText)
+        assertEquals("abcdefghijklmnop012", conn.text)
         assertTrue(res.shouldStrongVibrate)
 
         // Undo restores the exact 6 chars so text returns bit-for-bit to `initial`
@@ -208,12 +240,13 @@ class FullDeleteControllerTest {
     }
 
     @Test
-    fun deleteSurroundingTextTrueRecordsRequestedCharsWhenTextBeforeCursorCapsAt1000() {
-        val full = "0123456789".repeat(250) // 2500 chars
+    fun deleteBeforeCursorUsesCursorDeltaWhenTextBeforeCursorCapsAt1000() {
+        val full = buildNonRepeatingText(2500, "B")
         val conn = FakeEditorConnection(
             initialText = full,
             initialCursor = full.length,
             exposeDocLength = false,
+            exposeCursorPosition = true,
             maxBeforeCursorChars = 1000
         )
         val controller = FullDeleteController(chunkSize = 2000, maxChunks = 50)
@@ -232,44 +265,20 @@ class FullDeleteControllerTest {
     }
 
     @Test
-    fun deleteSurroundingTextTrueRecordsRequestedCharsWhenTextAfterCursorCapsAt1000() {
-        val prefix = "KEEP:"
-        val after = "abcdefghij".repeat(250) // 2500 chars
-        val conn = FakeEditorConnection(
-            initialText = prefix + after,
-            initialCursor = prefix.length,
-            exposeDocLength = false,
-            maxAfterCursorChars = 1000
-        )
-        val controller = FullDeleteController(chunkSize = 2000, maxChunks = 50)
-
-        val res = controller.deleteAllAfter(conn)
-        assertFalse(res.stalled)
-        assertFalse(res.truncatedByLimit)
-        assertEquals(after, res.deletedText)
-        assertEquals(prefix, conn.text)
-        assertEquals(prefix.length, conn.cursor)
-        assertTrue(controller.hasUndoEntry())
-
-        controller.undoLastDelete(conn)
-        assertEquals(prefix + after, conn.text)
-        assertEquals(prefix.length, conn.cursor)
-    }
-
-    @Test
-    fun deleteSurroundingTextTrueRecordsRequestedCharsWhenExtractedTextReturnsPartialLength() {
-        val before = "あいうえお".repeat(450) // 2250 chars
-        val after = "かきくけこ".repeat(450) // 2250 chars
+    fun deleteBeforeAndAfterUseTextChangeWhenCursorPositionUnavailableAndCappedAt1000() {
+        val before = buildNonRepeatingText(2500, "L")
+        val after = buildNonRepeatingText(2500, "R")
         val full = before + after
         val conn = FakeEditorConnection(
             initialText = full,
             initialCursor = before.length,
-            exposeDocLength = true,
-            maxReportedDocLength = 500
+            exposeDocLength = false,
+            exposeCursorPosition = false,
+            maxBeforeCursorChars = 1000,
+            maxAfterCursorChars = 1000
         )
-        val controller = FullDeleteController(chunkSize = 1000, maxChunks = 20)
+        val controller = FullDeleteController(chunkSize = 2000, maxChunks = 50)
 
-        // Full delete before cursor: getDocumentLength() stays 500 for first chunks
         val beforeRes = controller.deleteAllBefore(conn)
         assertFalse(beforeRes.stalled)
         assertEquals(before, beforeRes.deletedText)
@@ -280,7 +289,6 @@ class FullDeleteControllerTest {
         assertEquals(full, conn.text)
         assertEquals(before.length, conn.cursor)
 
-        // Full delete after cursor: getDocumentLength() stays 500 for first chunks
         val afterRes = controller.deleteAllAfter(conn)
         assertFalse(afterRes.stalled)
         assertEquals(after, afterRes.deletedText)
@@ -293,12 +301,48 @@ class FullDeleteControllerTest {
     }
 
     @Test
-    fun shortDeleteWithTrueAndPartialExtractedTextStillRecordsUndo() {
-        val initial = "x".repeat(600) + " hello"
+    fun deleteWorksWhenExtractedTextLengthIsPartialButCursorPositionIsAccurate() {
+        val before = buildNonRepeatingJapaneseText(2250, "前")
+        val after = buildNonRepeatingJapaneseText(2250, "後")
+        val full = before + after
+        val conn = FakeEditorConnection(
+            initialText = full,
+            initialCursor = before.length,
+            exposeDocLength = true,
+            exposeCursorPosition = true,
+            maxReportedDocLength = 500
+        )
+        val controller = FullDeleteController(chunkSize = 1000, maxChunks = 20)
+
+        val beforeRes = controller.deleteAllBefore(conn)
+        assertFalse(beforeRes.stalled)
+        assertEquals(before, beforeRes.deletedText)
+        assertEquals(after, conn.text)
+        assertEquals(0, conn.cursor)
+
+        controller.undoLastDelete(conn)
+        assertEquals(full, conn.text)
+        assertEquals(before.length, conn.cursor)
+
+        val afterRes = controller.deleteAllAfter(conn)
+        assertFalse(afterRes.stalled)
+        assertEquals(after, afterRes.deletedText)
+        assertEquals(before, conn.text)
+        assertEquals(before.length, conn.cursor)
+
+        controller.undoLastDelete(conn)
+        assertEquals(full, conn.text)
+        assertEquals(before.length, conn.cursor)
+    }
+
+    @Test
+    fun shortDeleteWithPartialExtractedTextRecordsExactUndo() {
+        val initial = buildNonRepeatingText(600, "P") + " hello"
         val conn = FakeEditorConnection(
             initialText = initial,
             initialCursor = initial.length,
             exposeDocLength = true,
+            exposeCursorPosition = true,
             maxReportedDocLength = 500
         )
         val controller = FullDeleteController()
@@ -312,10 +356,12 @@ class FullDeleteControllerTest {
         assertEquals(initial, conn.text)
         assertEquals(initial.length, conn.cursor)
 
+        val afterInitial = "world " + buildNonRepeatingText(600, "Q")
         val afterConn = FakeEditorConnection(
-            initialText = "world " + "y".repeat(600),
+            initialText = afterInitial,
             initialCursor = 0,
             exposeDocLength = true,
+            exposeCursorPosition = true,
             maxReportedDocLength = 500
         )
         val resAfter = controller.deleteShortAfter(afterConn)
@@ -324,8 +370,127 @@ class FullDeleteControllerTest {
         assertTrue(controller.hasUndoEntry())
 
         controller.undoLastDelete(afterConn)
-        assertEquals("world " + "y".repeat(600), afterConn.text)
+        assertEquals(afterInitial, afterConn.text)
         assertEquals(0, afterConn.cursor)
+    }
+
+    @Test
+    fun editorReturningTrueWithoutDeletingStopsImmediatelyForBeforeWithCursorPosition() {
+        val initial = "読み取り専用テキスト"
+        val conn = FakeEditorConnection(
+            initialText = initial,
+            initialCursor = initial.length,
+            exposeCursorPosition = true,
+            ignoreDeleteReturnTrue = true
+        )
+        val controller = FullDeleteController(chunkSize = 5, maxChunks = 50)
+
+        val allRes = controller.deleteAllBefore(conn)
+        assertEquals(1, conn.deleteCallCount)
+        assertTrue(allRes.stalled)
+        assertEquals("", allRes.deletedText)
+        assertFalse(allRes.shouldStrongVibrate)
+        assertFalse(controller.hasUndoEntry())
+        assertEquals(initial, conn.text)
+
+        conn.deleteCallCount = 0
+        val shortRes = controller.deleteShortBefore(conn)
+        assertEquals(1, conn.deleteCallCount)
+        assertTrue(shortRes.stalled)
+        assertEquals("", shortRes.deletedText)
+        assertFalse(controller.hasUndoEntry())
+    }
+
+    @Test
+    fun editorReturningTrueWithoutDeletingRecordsOnlyOnceWithoutCursorPositionOrAfterCursor() {
+        val initial = "固定の文章ABCDEF"
+        val beforeConn = FakeEditorConnection(
+            initialText = initial,
+            initialCursor = initial.length,
+            exposeCursorPosition = false,
+            ignoreDeleteReturnTrue = true
+        )
+        val beforeController = FullDeleteController(chunkSize = 5, maxChunks = 50)
+
+        val beforeRes = beforeController.deleteAllBefore(beforeConn)
+        assertEquals(1, beforeConn.deleteCallCount)
+        assertTrue(beforeRes.stalled)
+        assertEquals("BCDEF", beforeRes.deletedText)
+        assertTrue(beforeController.hasUndoEntry())
+        // Undo inserts only 1 chunk (5 chars), never 50x
+        val undoBefore = beforeController.undoLastDelete(beforeConn)
+        assertEquals("BCDEF", undoBefore?.text)
+
+        val afterConn = FakeEditorConnection(
+            initialText = initial,
+            initialCursor = 0,
+            exposeCursorPosition = true,
+            ignoreDeleteReturnTrue = true
+        )
+        val afterController = FullDeleteController(chunkSize = 5, maxChunks = 50)
+
+        val afterRes = afterController.deleteAllAfter(afterConn)
+        assertEquals(1, afterConn.deleteCallCount)
+        assertTrue(afterRes.stalled)
+        assertEquals("固定の文章", afterRes.deletedText)
+        assertTrue(afterController.hasUndoEntry())
+        val undoAfter = afterController.undoLastDelete(afterConn)
+        assertEquals("固定の文章", undoAfter?.text)
+    }
+
+    @Test
+    fun fixedLeadingPrefixCannotBeDeletedWithAndWithoutCursorPosition() {
+        val prefix = "FIXED:"
+        val body = buildNonRepeatingText(1200, "M")
+        val initial = prefix + body
+
+        // Case 1: cursor position available
+        val connWithPos = FakeEditorConnection(
+            initialText = initial,
+            initialCursor = initial.length,
+            exposeCursorPosition = true,
+            maxBeforeCursorChars = 1000,
+            protectedPrefixLength = prefix.length
+        )
+        val ctrlWithPos = FullDeleteController(chunkSize = 1000, maxChunks = 20)
+        val resWithPos = ctrlWithPos.deleteAllBefore(connWithPos)
+        assertTrue(resWithPos.stalled)
+        assertEquals(body, resWithPos.deletedText)
+        assertEquals(prefix, connWithPos.text)
+        assertEquals(prefix.length, connWithPos.cursor)
+
+        ctrlWithPos.undoLastDelete(connWithPos)
+        assertEquals(initial, connWithPos.text)
+        assertEquals(initial.length, connWithPos.cursor)
+
+        // Calling again when only fixed prefix remains records nothing and aborts on first attempt
+        connWithPos.text = prefix
+        connWithPos.cursor = prefix.length
+        connWithPos.deleteCallCount = 0
+        val emptyRes = ctrlWithPos.deleteAllBefore(connWithPos)
+        assertEquals(1, connWithPos.deleteCallCount)
+        assertTrue(emptyRes.stalled)
+        assertEquals("", emptyRes.deletedText)
+        assertFalse(ctrlWithPos.hasUndoEntry())
+
+        // Case 2: cursor position unavailable (fallback to surrounding text diff)
+        val connNoPos = FakeEditorConnection(
+            initialText = initial,
+            initialCursor = initial.length,
+            exposeCursorPosition = false,
+            maxBeforeCursorChars = 1000,
+            protectedPrefixLength = prefix.length
+        )
+        val ctrlNoPos = FullDeleteController(chunkSize = 1000, maxChunks = 20)
+        val resNoPos = ctrlNoPos.deleteAllBefore(connNoPos)
+        assertTrue(resNoPos.stalled)
+        assertEquals(body, resNoPos.deletedText)
+        assertEquals(prefix, connNoPos.text)
+        assertEquals(prefix.length, connNoPos.cursor)
+
+        ctrlNoPos.undoLastDelete(connNoPos)
+        assertEquals(initial, connNoPos.text)
+        assertEquals(initial.length, connNoPos.cursor)
     }
 
     @Test

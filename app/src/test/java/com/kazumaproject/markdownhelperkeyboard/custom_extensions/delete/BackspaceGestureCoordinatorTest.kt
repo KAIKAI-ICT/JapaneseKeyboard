@@ -27,6 +27,7 @@ class BackspaceGestureCoordinatorTest {
             if (newCursorPosition > 0) cursor += text.length
         }
         override fun getDocumentLength(): Int = doc.length
+        override fun getCursorPosition(): Int = cursor
     }
 
     @Test

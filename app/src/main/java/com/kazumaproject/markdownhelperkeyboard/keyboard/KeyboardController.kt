@@ -173,6 +173,12 @@ class KeyboardController(
     private var target: ImeTarget? = null
     private var pendingRecentWrites: Int = 0
     private var pendingFullWidthWrites: Int = 0
+    private var cachedEmojiSource: List<String>? = null
+    private var cachedEmoticonSource: List<String>? = null
+    private var cachedSymbolSource: List<String>? = null
+    private var cachedEmojiGenres: List<SymbolGenre> = SymbolCatalog.EMOJI_GENRES
+    private var cachedKaomojiGenres: List<SymbolGenre> = SymbolCatalog.KAOMOJI_GENRES
+    private var cachedSymbolGenres: List<SymbolGenre> = SymbolCatalog.SYMBOL_GENRES
     private var pendingOneHandedWrites: Int = 0
     private var previousWordForBigram: String = ""
     private var lastEnglishSpaceTapMs: Long = 0L
@@ -231,6 +237,8 @@ class KeyboardController(
             }
 
             override fun getDocumentLength(): Int = _state.value.snippetDraft.text.length
+
+            override fun getCursorPosition(): Int = _state.value.snippetDraft.text.length
         }
 
         override fun showNotice(message: String) {
@@ -304,17 +312,73 @@ class KeyboardController(
         refreshDrawers()
     }
 
-    fun refreshDrawers() {
+    fun refreshDrawers(force: Boolean = false) {
+        val emojiSource = dictStore.emojiGallery
+        val emoticonSource = dictStore.emoticonGallery
+        val symbolSource = dictStore.symbolGallery
+        val dictReady = dictStore.isSystemReady
+
+        val emojiChanged = force || emojiSource !== cachedEmojiSource
+        val emoticonChanged = force || emoticonSource !== cachedEmoticonSource
+        val symbolChanged = force || symbolSource !== cachedSymbolSource
+        val readyChanged = _state.value.isSystemDictReady != dictReady
+
+        if (!emojiChanged && !emoticonChanged && !symbolChanged && !readyChanged) {
+            return
+        }
+
+        if (emojiChanged) {
+            cachedEmojiSource = emojiSource
+            cachedEmojiGenres = SymbolCatalog.buildGenres(SymbolCategory.EMOJI, emojiSource)
+        }
+        if (emoticonChanged) {
+            cachedEmoticonSource = emoticonSource
+            cachedKaomojiGenres = SymbolCatalog.buildGenres(SymbolCategory.KAOMOJI, emoticonSource)
+        }
+        if (symbolChanged) {
+            cachedSymbolSource = symbolSource
+            cachedSymbolGenres = SymbolCatalog.buildGenres(SymbolCategory.SYMBOL, symbolSource)
+        }
+
         _state.update {
             it.copy(
-                emojiList = dictStore.emojiGallery.ifEmpty { DEFAULT_EMOJIS },
-                emoticonList = dictStore.emoticonGallery.ifEmpty { DEFAULT_KAOMOJI },
-                symbolList = dictStore.symbolGallery.ifEmpty { DEFAULT_SYMBOLS },
-                emojiGenres = SymbolCatalog.buildGenres(SymbolCategory.EMOJI, dictStore.emojiGallery),
-                kaomojiGenres = SymbolCatalog.buildGenres(SymbolCategory.KAOMOJI, dictStore.emoticonGallery),
-                symbolGenres = SymbolCatalog.buildGenres(SymbolCategory.SYMBOL, dictStore.symbolGallery),
-                isSystemDictReady = dictStore.isSystemReady
+                emojiList = if (emojiChanged) emojiSource.ifEmpty { DEFAULT_EMOJIS } else it.emojiList,
+                emoticonList = if (emoticonChanged) emoticonSource.ifEmpty { DEFAULT_KAOMOJI } else it.emoticonList,
+                symbolList = if (symbolChanged) symbolSource.ifEmpty { DEFAULT_SYMBOLS } else it.symbolList,
+                emojiGenres = cachedEmojiGenres,
+                kaomojiGenres = cachedKaomojiGenres,
+                symbolGenres = cachedSymbolGenres,
+                isSystemDictReady = dictReady
             )
+        }
+    }
+
+    fun resetToDefaultInputState() {
+        val enabled = InputModeManager.sanitizeEnabledModes(currentSettings.enabledModes)
+        val defaultMode = InputModeManager.resolveValidMode(currentSettings.defaultMode, enabled)
+        numberPadCoordinator.syncBaseMode(defaultMode)
+        numberPadCoordinator.setNumberPadActive(false, hasComposingText = false) {}
+        _state.update { cur ->
+            if (cur.mode == defaultMode &&
+                !cur.isSymbolDrawerOpen &&
+                !cur.isCandidateExpanded &&
+                !cur.isEditSelectionMode &&
+                !cur.isNumberPadActive &&
+                cur.qwertySubMode == QwertySubMode.LETTERS &&
+                cur.composingReading.isEmpty() &&
+                cur.pendingRomaji.isEmpty()
+            ) {
+                cur
+            } else {
+                cur.copy(
+                    mode = defaultMode,
+                    isNumberPadActive = false,
+                    isSymbolDrawerOpen = false,
+                    isCandidateExpanded = false,
+                    isEditSelectionMode = false,
+                    qwertySubMode = QwertySubMode.LETTERS
+                )
+            }
         }
     }
 
@@ -487,7 +551,6 @@ class KeyboardController(
     }
 
     fun toggleDrawer(tab: DrawerTab? = null) {
-        refreshDrawers()
         _state.update { cur ->
             val nextOpen = when {
                 tab == null -> !cur.isSymbolDrawerOpen
@@ -499,6 +562,9 @@ class KeyboardController(
                 activeDrawerTab = if (nextOpen && tab != null) tab else cur.activeDrawerTab,
                 isCandidateExpanded = if (nextOpen) false else cur.isCandidateExpanded
             )
+        }
+        if (_state.value.isSymbolDrawerOpen) {
+            refreshDrawers()
         }
     }
 

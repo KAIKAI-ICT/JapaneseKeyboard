@@ -223,6 +223,11 @@ class SumireViewModel(
 
             override fun getDocumentLength(): Int = _sandboxField.value.text.length
 
+            override fun getCursorPosition(): Int {
+                val current = _sandboxField.value
+                return current.selection.min.coerceIn(0, current.text.length)
+            }
+
             private var sandboxSelectionAnchor: Int = 0
 
             override fun performSelectAll(): Boolean {

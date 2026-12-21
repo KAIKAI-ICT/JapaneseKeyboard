@@ -322,4 +322,62 @@ class PetalGestureResolverTest {
         val (crossX, crossY) = pointAt(40f, 241f) // 7° past 248° (>= 6°)
         assertEquals(PetalZone.PETAL_UP_LEFT, resolver.onMove(crossX, crossY, haKey).state.activeZone)
     }
+
+    @Test
+    fun punctKeyRightThenCenterOutputsEllipsis() {
+        val punctKey = PetalKeyMaps.findById("punct")!!
+        val resolver = PetalGestureResolver(centerRadiusPx = 24f)
+
+        assertEquals("…", punctKey.rightToCenterChar)
+        assertNull(PetalKeyMaps.findById("a")!!.rightToCenterChar)
+
+        // Tap center directly -> "、"
+        resolver.onDown()
+        assertEquals("、", resolver.onUp(0f, 0f, punctKey))
+
+        // Right -> release commits "・", while center preview displays "…"
+        resolver.onDown()
+        val (rx, ry) = pointAt(50f, 0f)
+        val atRight = resolver.onMove(rx, ry, punctKey)
+        assertEquals(PetalZone.PETAL_RIGHT, atRight.state.activeZone)
+        assertEquals("・", punctKey.charFor(atRight.state.stageIndex, atRight.state.activeZone))
+        assertEquals("…", punctKey.centerCharFor(atRight.state.stageIndex, atRight.state.selectedVowelIndex))
+        assertEquals("・", resolver.onUp(rx, ry, punctKey))
+
+        // Right -> Center -> release commits "…"
+        resolver.onDown()
+        resolver.onMove(rx, ry, punctKey)
+        val backCenter = resolver.onMove(0f, 0f, punctKey)
+        assertEquals(PetalZone.CENTER, backCenter.state.activeZone)
+        assertEquals("…", punctKey.centerCharFor(backCenter.state.stageIndex, backCenter.state.selectedVowelIndex))
+        assertEquals("…", resolver.onUp(0f, 0f, punctKey))
+
+        // Right -> Up -> Center commits "、" (switched away from right)
+        resolver.onDown()
+        resolver.onMove(rx, ry, punctKey)
+        resolver.onMove(0f, -50f, punctKey)
+        assertEquals("、", resolver.onUp(0f, 0f, punctKey))
+
+        // Right -> Bottom (cancel) -> Center commits "、"
+        resolver.onDown()
+        resolver.onMove(rx, ry, punctKey)
+        resolver.onMove(0f, 50f, punctKey)
+        assertEquals("、", resolver.onUp(0f, 0f, punctKey))
+
+        // Bottom sector (including bottom-right 45° and bottom-left 125°) cancels
+        listOf(20f, 45f, 90f, 125f, 160f).forEach { deg ->
+            resolver.onDown()
+            val (dx, dy) = pointAt(50f, deg)
+            assertEquals(PetalZone.MODIFIER_SECTOR, resolver.onMove(dx, dy, punctKey).state.activeZone)
+            assertNull("Expected cancel at $deg°", resolver.onUp(dx, dy, punctKey))
+        }
+
+        // Upper petals remain unchanged
+        val upperCases = listOf(180f to "、", 225f to "。", 270f to "？", 315f to "！", 0f to "・")
+        for ((deg, expected) in upperCases) {
+            resolver.onDown()
+            val (dx, dy) = pointAt(50f, deg)
+            assertEquals("Unexpected char at $deg°", expected, resolver.onUp(dx, dy, punctKey))
+        }
+    }
 }

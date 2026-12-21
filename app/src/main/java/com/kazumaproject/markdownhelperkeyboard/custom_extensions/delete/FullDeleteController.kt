@@ -20,6 +20,7 @@ interface EditorTextConnection {
     fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean
     fun commitText(text: String, newCursorPosition: Int)
     fun getDocumentLength(): Int? = null
+    fun getCursorPosition(): Int? = null
     fun performSelectAll(): Boolean = false
     fun performCopy(): Boolean = false
     fun performCut(): Boolean = false
@@ -86,26 +87,26 @@ class FullDeleteController(
                 return DeleteExecutionResult(deletedText = "", shouldStrongVibrate = false)
             }
             val expected = window.takeLast(targetLen)
-            val docBefore = conn.getDocumentLength()
+            val cursorBefore = conn.getCursorPosition()
             val ok = conn.deleteSurroundingText(targetLen, 0)
-            val docAfter = conn.getDocumentLength()
+            val cursorAfter = if (cursorBefore != null) conn.getCursorPosition() else null
 
-            val actualDeleted = resolveActualDeletedBefore(
+            val verified = resolveActualDeletedBefore(
                 conn = conn,
                 expected = expected,
                 probeBefore = window,
                 ok = ok,
-                docBefore = docBefore,
-                docAfter = docAfter
+                cursorBefore = cursorBefore,
+                cursorAfter = cursorAfter
             )
-            if (recordUndo && actualDeleted.isNotEmpty()) {
+            if (recordUndo && verified.deletedText.isNotEmpty()) {
                 pushEditHistoryEntry(
-                    EditHistoryEntry.DeleteCommittedText(actualDeleted, DeleteDirection.BEFORE_CURSOR)
+                    EditHistoryEntry.DeleteCommittedText(verified.deletedText, DeleteDirection.BEFORE_CURSOR)
                 )
             }
             return DeleteExecutionResult(
-                deletedText = actualDeleted,
-                stalled = actualDeleted.length < targetLen,
+                deletedText = verified.deletedText,
+                stalled = verified.stalled || !ok,
                 shouldStrongVibrate = false
             )
         } finally {
@@ -128,26 +129,22 @@ class FullDeleteController(
                 return DeleteExecutionResult(deletedText = "", shouldStrongVibrate = false)
             }
             val expected = window.take(targetLen)
-            val docBefore = conn.getDocumentLength()
             val ok = conn.deleteSurroundingText(0, targetLen)
-            val docAfter = conn.getDocumentLength()
 
-            val actualDeleted = resolveActualDeletedAfter(
+            val verified = resolveActualDeletedAfter(
                 conn = conn,
                 expected = expected,
-                probeBefore = window,
-                ok = ok,
-                docBefore = docBefore,
-                docAfter = docAfter
+                probeAfter = window,
+                ok = ok
             )
-            if (recordUndo && actualDeleted.isNotEmpty()) {
+            if (recordUndo && verified.deletedText.isNotEmpty()) {
                 pushEditHistoryEntry(
-                    EditHistoryEntry.DeleteCommittedText(actualDeleted, DeleteDirection.AFTER_CURSOR)
+                    EditHistoryEntry.DeleteCommittedText(verified.deletedText, DeleteDirection.AFTER_CURSOR)
                 )
             }
             return DeleteExecutionResult(
-                deletedText = actualDeleted,
-                stalled = actualDeleted.length < targetLen,
+                deletedText = verified.deletedText,
+                stalled = verified.stalled || !ok,
                 shouldStrongVibrate = false
             )
         } finally {
@@ -166,27 +163,27 @@ class FullDeleteController(
         conn.beginBatchEdit()
         try {
             for (chunkIndex in 0 until maxChunks) {
-                val docBefore = conn.getDocumentLength()
                 val probe = conn.getTextBeforeCursor(chunkSize + 1)
                 if (probe.isEmpty()) break
 
                 val chunk = if (probe.length > chunkSize) probe.takeLast(chunkSize) else probe
                 val reqLen = chunk.length
+                val cursorBefore = conn.getCursorPosition()
                 val ok = conn.deleteSurroundingText(reqLen, 0)
-                val docAfter = conn.getDocumentLength()
+                val cursorAfter = if (cursorBefore != null) conn.getCursorPosition() else null
 
-                val actualDeleted = resolveActualDeletedBefore(
+                val verified = resolveActualDeletedBefore(
                     conn = conn,
                     expected = chunk,
                     probeBefore = probe,
                     ok = ok,
-                    docBefore = docBefore,
-                    docAfter = docAfter
+                    cursorBefore = cursorBefore,
+                    cursorAfter = cursorAfter
                 )
-                if (actualDeleted.isNotEmpty()) {
-                    deletedChunks.addFirst(actualDeleted)
+                if (verified.deletedText.isNotEmpty()) {
+                    deletedChunks.addFirst(verified.deletedText)
                 }
-                if (!ok || actualDeleted.length < reqLen) {
+                if (!ok || verified.stalled || verified.deletedText.length < reqLen) {
                     stalled = true
                     break
                 }
@@ -223,27 +220,23 @@ class FullDeleteController(
         conn.beginBatchEdit()
         try {
             for (chunkIndex in 0 until maxChunks) {
-                val docBefore = conn.getDocumentLength()
                 val probe = conn.getTextAfterCursor(chunkSize + 1)
                 if (probe.isEmpty()) break
 
                 val chunk = if (probe.length > chunkSize) probe.take(chunkSize) else probe
                 val reqLen = chunk.length
                 val ok = conn.deleteSurroundingText(0, reqLen)
-                val docAfter = conn.getDocumentLength()
 
-                val actualDeleted = resolveActualDeletedAfter(
+                val verified = resolveActualDeletedAfter(
                     conn = conn,
                     expected = chunk,
-                    probeBefore = probe,
-                    ok = ok,
-                    docBefore = docBefore,
-                    docAfter = docAfter
+                    probeAfter = probe,
+                    ok = ok
                 )
-                if (actualDeleted.isNotEmpty()) {
-                    deletedChunks.addLast(actualDeleted)
+                if (verified.deletedText.isNotEmpty()) {
+                    deletedChunks.addLast(verified.deletedText)
                 }
-                if (!ok || actualDeleted.length < reqLen) {
+                if (!ok || verified.stalled || verified.deletedText.length < reqLen) {
                     stalled = true
                     break
                 }
@@ -294,52 +287,111 @@ class FullDeleteController(
         return entry
     }
 
+    private data class VerifiedDelete(
+        val deletedText: String,
+        val stalled: Boolean
+    )
+
     private fun resolveActualDeletedBefore(
         conn: EditorTextConnection,
         expected: String,
         probeBefore: String,
         ok: Boolean,
-        docBefore: Int?,
-        docAfter: Int?
-    ): String {
-        if (ok) {
-            return expected
-        }
+        cursorBefore: Int?,
+        cursorAfter: Int?
+    ): VerifiedDelete {
         val reqLen = expected.length
-        if (docBefore != null && docAfter != null) {
-            val actualLen = (docBefore - docAfter).coerceIn(0, reqLen)
-            return if (actualLen == 0) "" else expected.takeLast(actualLen)
+        if (cursorBefore != null && cursorAfter != null) {
+            val actualLen = (cursorBefore - cursorAfter).coerceIn(0, reqLen)
+            return VerifiedDelete(
+                deletedText = if (actualLen == 0) "" else expected.takeLast(actualLen),
+                stalled = actualLen < reqLen
+            )
         }
-        if (probeBefore.length <= chunkSize) {
-            val remaining = conn.getTextBeforeCursor(probeBefore.length + 1)
+
+        val remaining = conn.getTextBeforeCursor(probeBefore.length)
+        if (remaining == probeBefore) {
+            return if (ok) {
+                VerifiedDelete(deletedText = expected, stalled = true)
+            } else {
+                VerifiedDelete(deletedText = "", stalled = true)
+            }
+        }
+        if (remaining.isEmpty()) {
+            return VerifiedDelete(deletedText = expected, stalled = false)
+        }
+        if (probeBefore.startsWith(remaining)) {
             val actualLen = (probeBefore.length - remaining.length).coerceIn(0, reqLen)
-            return if (actualLen == 0) "" else expected.takeLast(actualLen)
+            return VerifiedDelete(
+                deletedText = if (actualLen == 0) "" else expected.takeLast(actualLen),
+                stalled = actualLen < reqLen
+            )
         }
-        return ""
+        val prefixLen = probeBefore.length - reqLen
+        val overlap = computeOverlapSuffixPrefix(remaining, probeBefore)
+        val effectiveOverlap = if (prefixLen > 0) {
+            overlap.coerceAtLeast(prefixLen)
+        } else if (overlap > 1) {
+            overlap
+        } else {
+            0
+        }
+        val actualLen = (probeBefore.length - effectiveOverlap).coerceIn(0, reqLen)
+        return VerifiedDelete(
+            deletedText = if (actualLen == 0) "" else expected.takeLast(actualLen),
+            stalled = actualLen < reqLen
+        )
     }
 
     private fun resolveActualDeletedAfter(
         conn: EditorTextConnection,
         expected: String,
-        probeBefore: String,
-        ok: Boolean,
-        docBefore: Int?,
-        docAfter: Int?
-    ): String {
-        if (ok) {
-            return expected
-        }
+        probeAfter: String,
+        ok: Boolean
+    ): VerifiedDelete {
         val reqLen = expected.length
-        if (docBefore != null && docAfter != null) {
-            val actualLen = (docBefore - docAfter).coerceIn(0, reqLen)
-            return if (actualLen == 0) "" else expected.take(actualLen)
+        val remaining = conn.getTextAfterCursor(probeAfter.length)
+        if (remaining == probeAfter) {
+            return if (ok) {
+                VerifiedDelete(deletedText = expected, stalled = true)
+            } else {
+                VerifiedDelete(deletedText = "", stalled = true)
+            }
         }
-        if (probeBefore.length <= chunkSize) {
-            val remaining = conn.getTextAfterCursor(probeBefore.length + 1)
-            val actualLen = (probeBefore.length - remaining.length).coerceIn(0, reqLen)
-            return if (actualLen == 0) "" else expected.take(actualLen)
+        if (remaining.isEmpty()) {
+            return VerifiedDelete(deletedText = expected, stalled = false)
         }
-        return ""
+        if (probeAfter.endsWith(remaining)) {
+            val actualLen = (probeAfter.length - remaining.length).coerceIn(0, reqLen)
+            return VerifiedDelete(
+                deletedText = if (actualLen == 0) "" else expected.take(actualLen),
+                stalled = actualLen < reqLen
+            )
+        }
+        val suffixLen = probeAfter.length - reqLen
+        val overlap = computeOverlapSuffixPrefix(probeAfter, remaining)
+        val effectiveOverlap = if (suffixLen > 0) {
+            overlap.coerceAtLeast(suffixLen)
+        } else if (overlap > 1) {
+            overlap
+        } else {
+            0
+        }
+        val actualLen = (probeAfter.length - effectiveOverlap).coerceIn(0, reqLen)
+        return VerifiedDelete(
+            deletedText = if (actualLen == 0) "" else expected.take(actualLen),
+            stalled = actualLen < reqLen
+        )
+    }
+
+    private fun computeOverlapSuffixPrefix(left: String, right: String): Int {
+        val maxOverlap = minOf(left.length, right.length)
+        for (len in maxOverlap downTo 1) {
+            if (left.regionMatches(left.length - len, right, 0, len)) {
+                return len
+            }
+        }
+        return 0
     }
 
     companion object {

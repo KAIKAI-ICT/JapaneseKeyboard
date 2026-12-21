@@ -165,6 +165,15 @@ class IMEService : InputMethodService(), LifecycleOwner, ViewModelStoreOwner, Sa
         override fun getDocumentLength(): Int? =
             runCatching { ic.getExtractedText(ExtractedTextRequest(), 0)?.text?.length }.getOrNull()
 
+        override fun getCursorPosition(): Int? =
+            runCatching {
+                val extracted = ic.getExtractedText(ExtractedTextRequest(), 0) ?: return@runCatching null
+                val startOffset = extracted.startOffset
+                val selectionStart = extracted.selectionStart
+                if (startOffset < 0 || selectionStart < 0) return@runCatching null
+                startOffset + selectionStart
+            }.getOrNull()
+
         override fun performSelectAll(): Boolean =
             ic.performContextMenuAction(android.R.id.selectAll)
 
@@ -287,6 +296,9 @@ class IMEService : InputMethodService(), LifecycleOwner, ViewModelStoreOwner, Sa
         val imeOptions = info?.imeOptions ?: 0
         isPrivateEditorFocused = InputPrivacyPolicy.evaluate(inputType, imeOptions).isPrivateInput
         controller.clearComposing()
+        if (!restarting) {
+            controller.resetToDefaultInputState()
+        }
         controller.applyEditorInputType(inputType, restarting, imeOptions)
         capturePrimaryClipIfAllowed()
         controller.refreshDrawers()
@@ -296,6 +308,9 @@ class IMEService : InputMethodService(), LifecycleOwner, ViewModelStoreOwner, Sa
         isPrivateEditorFocused = false
         controller.clearSnippetDraftForHide()
         controller.clearComposing()
+        if (finishingInput) {
+            controller.resetToDefaultInputState()
+        }
         moveLifecycleToStopped()
         super.onFinishInputView(finishingInput)
     }
