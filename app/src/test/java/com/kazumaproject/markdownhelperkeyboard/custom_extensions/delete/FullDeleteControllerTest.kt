@@ -518,4 +518,32 @@ class FullDeleteControllerTest {
         assertEquals("line1\nline2", r4.deletedText)
         assertFalse(controller.hasUndoEntry())
     }
+
+    @Test
+    fun deleteAllAfterAndUndoWithTripleNewlinesAroundChunkBoundary() {
+        val before = "HEAD:"
+        val after = buildNonRepeatingText(1997, "A") + "\n\n\n" + "\n\n\n" + buildNonRepeatingText(500, "Z")
+        val full = before + after
+        val conn = FakeEditorConnection(
+            initialText = full,
+            initialCursor = before.length,
+            exposeCursorPosition = false
+        )
+        val controller = FullDeleteController()
+
+        val res = controller.deleteAllAfter(conn)
+        assertFalse(res.stalled)
+        assertFalse(res.truncatedByLimit)
+        assertEquals(after, res.deletedText)
+        assertEquals(before, conn.text)
+        assertEquals(before.length, conn.cursor)
+        assertTrue(res.shouldStrongVibrate)
+        assertTrue(controller.hasUndoEntry())
+
+        val undo = controller.undoLastDelete(conn)
+        assertNotNull(undo)
+        assertEquals(after, undo?.text)
+        assertEquals(full, conn.text)
+        assertEquals(before.length, conn.cursor)
+    }
 }

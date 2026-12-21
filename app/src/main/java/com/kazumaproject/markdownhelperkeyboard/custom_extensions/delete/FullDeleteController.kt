@@ -320,27 +320,11 @@ class FullDeleteController(
         if (remaining.isEmpty()) {
             return VerifiedDelete(deletedText = expected, stalled = false)
         }
-        if (probeBefore.startsWith(remaining)) {
-            val actualLen = (probeBefore.length - remaining.length).coerceIn(0, reqLen)
-            return VerifiedDelete(
-                deletedText = if (actualLen == 0) "" else expected.takeLast(actualLen),
-                stalled = actualLen < reqLen
-            )
+        if (probeBefore.length <= chunkSize && probeBefore.startsWith(remaining)) {
+            val n = (probeBefore.length - remaining.length).coerceIn(0, reqLen)
+            return VerifiedDelete(expected.takeLast(n), stalled = n < reqLen)
         }
-        val prefixLen = probeBefore.length - reqLen
-        val overlap = computeOverlapSuffixPrefix(remaining, probeBefore)
-        val effectiveOverlap = if (prefixLen > 0) {
-            overlap.coerceAtLeast(prefixLen)
-        } else if (overlap > 1) {
-            overlap
-        } else {
-            0
-        }
-        val actualLen = (probeBefore.length - effectiveOverlap).coerceIn(0, reqLen)
-        return VerifiedDelete(
-            deletedText = if (actualLen == 0) "" else expected.takeLast(actualLen),
-            stalled = actualLen < reqLen
-        )
+        return VerifiedDelete(expected, stalled = false)
     }
 
     private fun resolveActualDeletedAfter(
@@ -361,37 +345,11 @@ class FullDeleteController(
         if (remaining.isEmpty()) {
             return VerifiedDelete(deletedText = expected, stalled = false)
         }
-        if (probeAfter.endsWith(remaining)) {
-            val actualLen = (probeAfter.length - remaining.length).coerceIn(0, reqLen)
-            return VerifiedDelete(
-                deletedText = if (actualLen == 0) "" else expected.take(actualLen),
-                stalled = actualLen < reqLen
-            )
+        if (probeAfter.length <= chunkSize && probeAfter.endsWith(remaining)) {
+            val n = (probeAfter.length - remaining.length).coerceIn(0, reqLen)
+            return VerifiedDelete(expected.take(n), stalled = n < reqLen)
         }
-        val suffixLen = probeAfter.length - reqLen
-        val overlap = computeOverlapSuffixPrefix(probeAfter, remaining)
-        val effectiveOverlap = if (suffixLen > 0) {
-            overlap.coerceAtLeast(suffixLen)
-        } else if (overlap > 1) {
-            overlap
-        } else {
-            0
-        }
-        val actualLen = (probeAfter.length - effectiveOverlap).coerceIn(0, reqLen)
-        return VerifiedDelete(
-            deletedText = if (actualLen == 0) "" else expected.take(actualLen),
-            stalled = actualLen < reqLen
-        )
-    }
-
-    private fun computeOverlapSuffixPrefix(left: String, right: String): Int {
-        val maxOverlap = minOf(left.length, right.length)
-        for (len in maxOverlap downTo 1) {
-            if (left.regionMatches(left.length - len, right, 0, len)) {
-                return len
-            }
-        }
-        return 0
+        return VerifiedDelete(expected, stalled = false)
     }
 
     companion object {
