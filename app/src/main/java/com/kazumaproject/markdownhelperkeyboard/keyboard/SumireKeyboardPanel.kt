@@ -161,6 +161,8 @@ import com.kazumaproject.markdownhelperkeyboard.custom_extensions.petal.PetalGes
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.petal.PetalGestureState
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.petal.PetalKeyMaps
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.petal.PetalKeySpec
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.petal.PetalOverlayLayoutSpec
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.petal.PetalOverlayVisibilityController
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.petal.PetalZone
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.position.KeyboardPositionSpec
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.position.OneHandedMode
@@ -178,6 +180,7 @@ import com.kazumaproject.markdownhelperkeyboard.custom_extensions.symbol.SymbolG
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.tenkey.TenKeyToggleEngine
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.touch.KeyHitBounds
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.touch.TouchOffsetResolver
+import com.kazumaproject.markdownhelperkeyboard.custom_extensions.touch.TouchRolloverResolver
 import com.kazumaproject.markdownhelperkeyboard.data.db.CustomKeySpec
 import com.kazumaproject.markdownhelperkeyboard.data.db.UserTemplateEntity
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.KeyboardInputMode
@@ -2253,7 +2256,8 @@ private class SurfaceKeyHandler(
     var onDown: () -> Unit = {},
     var onMove: (dx: Float, dy: Float) -> Unit = { _, _ -> },
     var onUp: (dx: Float, dy: Float) -> Unit = { _, _ -> },
-    var onCancel: () -> Unit = {}
+    var onCancel: () -> Unit = {},
+    var isCharacterKey: Boolean = false
 )
 
 private class KeyboardSurfaceRegistry {
@@ -2331,85 +2335,108 @@ private fun KeyboardTouchSurface(
                             val keyBounds by lazy(LazyThreadSafetyMode.NONE) {
                                 registry.snapshotKeyBounds(surfaceCoords)
                             }
+                            // Pass 1: process existing pointer moves/lifts/cancels so rollover sees latest positions
                             for (change in event.changes) {
-                                if (change.changedToDownIgnoreConsumed()) {
-                                    if (!activePointers.containsKey(change.id)) {
-                                        val hitKeyId = TouchOffsetResolver.resolveKeyHit(
-                                            rawDownX = change.position.x,
-                                            rawDownY = change.position.y,
-                                            offsetXPx = offsetXPx,
-                                            offsetYPx = offsetYPx,
-                                            surfaceWidth = surfaceSize.width.toFloat(),
-                                            surfaceHeight = surfaceSize.height.toFloat(),
-                                            keys = keyBounds,
-                                            maxFallbackDistancePx = maxFallbackPx
-                                        )
-                                        if (hitKeyId != null) {
-                                            activePointers[change.id] = ActivePointerSession(
-                                                pointerId = change.id,
-                                                keyId = hitKeyId,
-                                                rawDown = change.position,
-                                                lastPos = change.position
+                                if (change.changedToDownIgnoreConsumed()) continue
+                                val session = activePointers[change.id] ?: continue
+                                val handler = registry.handlers[session.keyId]
+                                if (change.changedToUpIgnoreConsumed()) {
+                                    for (hist in change.historical) {
+                                        if (hist.position != session.lastPos) {
+                                            session.lastPos = hist.position
+                                            val histDelta = TouchOffsetResolver.computeFlickDelta(
+                                                rawDownX = session.rawDown.x,
+                                                rawDownY = session.rawDown.y,
+                                                rawCurrentX = hist.position.x,
+                                                rawCurrentY = hist.position.y
                                             )
-                                            registry.handlers[hitKeyId]?.onDown?.invoke()
+                                            handler?.onMove?.invoke(histDelta.x, histDelta.y)
                                         }
                                     }
+                                    val delta = TouchOffsetResolver.computeFlickDelta(
+                                        rawDownX = session.rawDown.x,
+                                        rawDownY = session.rawDown.y,
+                                        rawCurrentX = change.position.x,
+                                        rawCurrentY = change.position.y
+                                    )
+                                    activePointers.remove(change.id)
+                                    handler?.onUp?.invoke(delta.x, delta.y)
+                                    change.consume()
+                                } else if (!change.pressed) {
+                                    activePointers.remove(change.id)
+                                    handler?.onCancel?.invoke()
                                     change.consume()
                                 } else {
-                                    val session = activePointers[change.id] ?: continue
-                                    val handler = registry.handlers[session.keyId]
-                                    if (change.changedToUpIgnoreConsumed()) {
-                                        for (hist in change.historical) {
-                                            if (hist.position != session.lastPos) {
-                                                session.lastPos = hist.position
-                                                val histDelta = TouchOffsetResolver.computeFlickDelta(
-                                                    rawDownX = session.rawDown.x,
-                                                    rawDownY = session.rawDown.y,
-                                                    rawCurrentX = hist.position.x,
-                                                    rawCurrentY = hist.position.y
-                                                )
-                                                handler?.onMove?.invoke(histDelta.x, histDelta.y)
-                                            }
+                                    for (hist in change.historical) {
+                                        if (hist.position != session.lastPos) {
+                                            session.lastPos = hist.position
+                                            val histDelta = TouchOffsetResolver.computeFlickDelta(
+                                                rawDownX = session.rawDown.x,
+                                                rawDownY = session.rawDown.y,
+                                                rawCurrentX = hist.position.x,
+                                                rawCurrentY = hist.position.y
+                                            )
+                                            handler?.onMove?.invoke(histDelta.x, histDelta.y)
                                         }
+                                    }
+                                    if (change.position != session.lastPos) {
+                                        session.lastPos = change.position
                                         val delta = TouchOffsetResolver.computeFlickDelta(
                                             rawDownX = session.rawDown.x,
                                             rawDownY = session.rawDown.y,
                                             rawCurrentX = change.position.x,
                                             rawCurrentY = change.position.y
                                         )
-                                        activePointers.remove(change.id)
-                                        handler?.onUp?.invoke(delta.x, delta.y)
-                                        change.consume()
-                                    } else if (!change.pressed) {
-                                        activePointers.remove(change.id)
-                                        handler?.onCancel?.invoke()
-                                        change.consume()
-                                    } else {
-                                        for (hist in change.historical) {
-                                            if (hist.position != session.lastPos) {
-                                                session.lastPos = hist.position
-                                                val histDelta = TouchOffsetResolver.computeFlickDelta(
-                                                    rawDownX = session.rawDown.x,
-                                                    rawDownY = session.rawDown.y,
-                                                    rawCurrentX = hist.position.x,
-                                                    rawCurrentY = hist.position.y
+                                        handler?.onMove?.invoke(delta.x, delta.y)
+                                    }
+                                    change.consume()
+                                }
+                            }
+                            // Pass 2: process new downs, rolling over any held character keys first
+                            for (change in event.changes) {
+                                if (!change.changedToDownIgnoreConsumed()) continue
+                                if (!activePointers.containsKey(change.id)) {
+                                    val hitKeyId = TouchOffsetResolver.resolveKeyHit(
+                                        rawDownX = change.position.x,
+                                        rawDownY = change.position.y,
+                                        offsetXPx = offsetXPx,
+                                        offsetYPx = offsetYPx,
+                                        surfaceWidth = surfaceSize.width.toFloat(),
+                                        surfaceHeight = surfaceSize.height.toFloat(),
+                                        keys = keyBounds,
+                                        maxFallbackDistancePx = maxFallbackPx
+                                    )
+                                    if (hitKeyId != null) {
+                                        val toRollover = TouchRolloverResolver.pointerIdsToCommitOnNewKeyDown(
+                                            activePointers = activePointers.values.map { s ->
+                                                TouchRolloverResolver.PointerEntry(
+                                                    pointerId = s.pointerId,
+                                                    isCharacterKey = registry.handlers[s.keyId]?.isCharacterKey == true
                                                 )
-                                                handler?.onMove?.invoke(histDelta.x, histDelta.y)
-                                            }
-                                        }
-                                        if (change.position != session.lastPos) {
-                                            session.lastPos = change.position
-                                            val delta = TouchOffsetResolver.computeFlickDelta(
-                                                rawDownX = session.rawDown.x,
-                                                rawDownY = session.rawDown.y,
-                                                rawCurrentX = change.position.x,
-                                                rawCurrentY = change.position.y
+                                            },
+                                            newHitKeyPresent = true
+                                        )
+                                        for (oldPointerId in toRollover) {
+                                            val oldSession = activePointers.remove(oldPointerId) ?: continue
+                                            val oldHandler = registry.handlers[oldSession.keyId]
+                                            val oldDelta = TouchOffsetResolver.computeFlickDelta(
+                                                rawDownX = oldSession.rawDown.x,
+                                                rawDownY = oldSession.rawDown.y,
+                                                rawCurrentX = oldSession.lastPos.x,
+                                                rawCurrentY = oldSession.lastPos.y
                                             )
-                                            handler?.onMove?.invoke(delta.x, delta.y)
+                                            oldHandler?.onUp?.invoke(oldDelta.x, oldDelta.y)
                                         }
-                                        change.consume()
+                                        activePointers[change.id] = ActivePointerSession(
+                                            pointerId = change.id,
+                                            keyId = hitKeyId,
+                                            rawDown = change.position,
+                                            lastPos = change.position
+                                        )
+                                        registry.handlers[hitKeyId]?.onDown?.invoke()
                                     }
                                 }
+                                change.consume()
                             }
                         }
                     } finally {
@@ -2429,12 +2456,14 @@ private fun KeyboardTouchSurface(
 private fun Modifier.registerSurfaceKey(
     registry: KeyboardSurfaceRegistry,
     keyId: String,
+    isCharacterKey: Boolean = false,
     onDown: () -> Unit,
     onMove: (dx: Float, dy: Float) -> Unit = { _, _ -> },
     onUp: (dx: Float, dy: Float) -> Unit,
     onCancel: () -> Unit
 ): Modifier {
     val handler = remember(registry, keyId) { registry.registerHandler(keyId) }
+    handler.isCharacterKey = isCharacterKey
     handler.onDown = onDown
     handler.onMove = onMove
     handler.onUp = onUp
@@ -2469,7 +2498,12 @@ private fun TenKeyFlickGrid(
     val isPetalMode = settings.tenKeyInputStyle == TenKeyInputStyle.PETAL_RADIAL
     val activePopupKeys = remember { mutableStateMapOf<String, Int>() }
 
-    KeyboardTouchSurface(settings = settings) { registry ->
+    val topBarHeightDp = CandidateDisplaySpec.barHeightDp(settings.candidateBarTwoRows) + 4f
+
+    KeyboardTouchSurface(
+        settings = settings,
+        modifier = Modifier.zIndex(if (activePopupKeys.isNotEmpty()) 30f else 0f)
+    ) { registry ->
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2568,6 +2602,7 @@ private fun TenKeyFlickGrid(
                                 settings = settings,
                                 palette = palette,
                                 height = rowH,
+                                centerFromKeyboardTopDp = topBarHeightDp + rowIdx * (settings.keyHeightDp + 5f) + settings.keyHeightDp / 2f,
                                 modifier = Modifier.weight(1f),
                                 onActiveChanged = { active ->
                                     if (active) activePopupKeys[petalId] = rowIdx
@@ -2726,6 +2761,7 @@ private fun TenKeyFlickGrid(
                 ) { onHaptic(); controller.onDakutenCycle() }
 
                 if (isPetalMode) {
+                    val row3CenterDp = topBarHeightDp + 3 * (settings.keyHeightDp + 5f) + settings.keyHeightDp / 2f
                     PetalKeyButton(
                         keyId = "tenkey_r3_wa_petal",
                         registry = registry,
@@ -2733,6 +2769,7 @@ private fun TenKeyFlickGrid(
                         settings = settings,
                         palette = palette,
                         height = rowH,
+                        centerFromKeyboardTopDp = row3CenterDp,
                         modifier = Modifier.weight(1f),
                         onActiveChanged = { active ->
                             if (active) activePopupKeys["tenkey_r3_wa_petal"] = 3
@@ -2752,6 +2789,7 @@ private fun TenKeyFlickGrid(
                         settings = settings,
                         palette = palette,
                         height = rowH,
+                        centerFromKeyboardTopDp = row3CenterDp,
                         modifier = Modifier.weight(1f),
                         onActiveChanged = { active ->
                             if (active) activePopupKeys["tenkey_r3_punct_petal"] = 3
@@ -3014,6 +3052,7 @@ private fun PetalKeyButton(
     settings: SumireSettings,
     palette: KeyboardSkinPalette,
     height: androidx.compose.ui.unit.Dp,
+    centerFromKeyboardTopDp: Float,
     modifier: Modifier = Modifier,
     onActiveChanged: (Boolean) -> Unit,
     onStageEntryHaptic: () -> Unit,
@@ -3026,7 +3065,19 @@ private fun PetalKeyButton(
     val resolver = remember(centerRadiusPx) {
         PetalGestureResolver(centerRadiusPx = centerRadiusPx)
     }
+    val visibilityController = remember(keyId) { PetalOverlayVisibilityController() }
     var petalState by remember(keyId) { mutableStateOf<PetalGestureState?>(null) }
+    var showOverlay by remember(keyId) { mutableStateOf(false) }
+    var pressToken by remember(keyId) { mutableStateOf(0) }
+
+    LaunchedEffect(pressToken) {
+        if (pressToken > 0) {
+            delay(PetalOverlayVisibilityController.SHOW_DELAY_MS)
+            if (visibilityController.onDelayElapsed(pressToken)) {
+                showOverlay = true
+            }
+        }
+    }
 
     Box(
         modifier = modifier
@@ -3043,19 +3094,28 @@ private fun PetalKeyButton(
                 .registerSurfaceKey(
                     registry = registry,
                     keyId = keyId,
+                    isCharacterKey = true,
                     onDown = {
                         petalState = resolver.onDown()
+                        showOverlay = false
+                        pressToken = visibilityController.onDown()
                         onActiveChanged(true)
                     },
                     onMove = { dx, dy ->
                         val moveRes = resolver.onMove(dx, dy, spec)
                         petalState = moveRes.state
+                        if (visibilityController.onMove(moveRes.state.activeZone)) {
+                            showOverlay = true
+                        }
                         if (moveRes.stageChanged) {
                             onStageEntryHaptic()
                         }
                     },
                     onUp = { dx, dy ->
                         val committed = resolver.onUp(dx, dy, spec)
+                        visibilityController.onReleaseOrCancel()
+                        pressToken = 0
+                        showOverlay = false
                         petalState = null
                         onActiveChanged(false)
                         if (committed != null) {
@@ -3063,6 +3123,9 @@ private fun PetalKeyButton(
                         }
                     },
                     onCancel = {
+                        visibilityController.onReleaseOrCancel()
+                        pressToken = 0
+                        showOverlay = false
                         petalState = null
                         onActiveChanged(false)
                         resolver.reset()
@@ -3121,11 +3184,12 @@ private fun PetalKeyButton(
         }
 
         val activeState = petalState
-        if (activeState != null) {
+        if (activeState != null && showOverlay) {
             PetalRadialOverlay(
                 spec = spec,
                 gestureState = activeState,
                 palette = palette,
+                centerFromKeyboardTopDp = centerFromKeyboardTopDp,
                 modifier = Modifier.align(Alignment.Center)
             )
         }
@@ -3137,20 +3201,26 @@ private fun PetalRadialOverlay(
     spec: PetalKeySpec,
     gestureState: PetalGestureState,
     palette: KeyboardSkinPalette,
+    centerFromKeyboardTopDp: Float,
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
-    val overlaySizeDp = 196.dp
+    val overlaySizeDp = PetalOverlayLayoutSpec.OVERLAY_SIZE_DP.dp
     val overlaySizePx = with(density) { overlaySizeDp.roundToPx() }
-    val petalRadiusPx = with(density) { 62.dp.toPx() }
+    val petalRadiusPx = with(density) { PetalOverlayLayoutSpec.PETAL_RADIUS_DP.dp.toPx() }
+    val topClampShiftPx = with(density) {
+        PetalOverlayLayoutSpec.computeTopClampShiftDp(centerFromKeyboardTopDp).dp.roundToPx()
+    }
     val layout = spec.layoutForStage(gestureState.stageIndex)
 
     val petalAngles = listOf(
-        PetalZone.PETAL_LEFT to 182f,
-        PetalZone.PETAL_UP_LEFT to 226f,
-        PetalZone.PETAL_UP to 270f,
-        PetalZone.PETAL_UP_RIGHT to 314f,
-        PetalZone.PETAL_RIGHT to 358f
+        PetalZone.PETAL_LEFT to (PetalGestureResolver.MODIFIER_MAX_DEG + PetalGestureResolver.LEFT_MAX_DEG) / 2f,
+        PetalZone.PETAL_UP_LEFT to (PetalGestureResolver.LEFT_MAX_DEG + PetalGestureResolver.UP_LEFT_MAX_DEG) / 2f,
+        PetalZone.PETAL_UP to (PetalGestureResolver.UP_LEFT_MAX_DEG + PetalGestureResolver.UP_MAX_DEG) / 2f,
+        PetalZone.PETAL_UP_RIGHT to (PetalGestureResolver.UP_MAX_DEG + PetalGestureResolver.UP_RIGHT_MAX_DEG) / 2f,
+        PetalZone.PETAL_RIGHT to PetalGestureResolver.normalizeAngleDeg(
+            ((PetalGestureResolver.UP_RIGHT_MAX_DEG + (360f + PetalGestureResolver.MODIFIER_MIN_DEG)) / 2f).toDouble()
+        )
     )
 
     // Measure as zero-layout-footprint centered overlay so row/key dimensions never shift
@@ -3158,7 +3228,7 @@ private fun PetalRadialOverlay(
         modifier = modifier.layout { measurable, _ ->
             val placeable = measurable.measure(Constraints.fixed(overlaySizePx, overlaySizePx))
             layout(0, 0) {
-                placeable.place(-overlaySizePx / 2, -overlaySizePx / 2)
+                placeable.place(-overlaySizePx / 2, -overlaySizePx / 2 + topClampShiftPx)
             }
         }
     ) {
@@ -3169,7 +3239,7 @@ private fun PetalRadialOverlay(
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val center = Offset(size.width / 2f, size.height / 2f)
-                val outerR = size.minDimension * 0.46f
+                val outerR = size.minDimension * PetalOverlayLayoutSpec.OUTER_RADIUS_RATIO
                 val sectorStroke = 1.5.dp.toPx()
 
                 // Soft circular radial flower backdrop
@@ -3185,7 +3255,7 @@ private fun PetalRadialOverlay(
                     style = Stroke(width = sectorStroke)
                 )
 
-                // Highlight bottom modifier sector arc [20°, 160°]
+                // Highlight bottom modifier sector arc [40°, 140°]
                 val arcTopLeft = Offset(center.x - outerR, center.y - outerR)
                 val arcSize = Size(outerR * 2f, outerR * 2f)
                 drawArc(
@@ -3202,7 +3272,14 @@ private fun PetalRadialOverlay(
                 )
 
                 // Radial sector separator lines for 5 upper petals & bottom modifier zone
-                val boundaries = listOf(20f, 160f, 204f, 248f, 292f, 336f)
+                val boundaries = listOf(
+                    PetalGestureResolver.MODIFIER_MIN_DEG,
+                    PetalGestureResolver.MODIFIER_MAX_DEG,
+                    PetalGestureResolver.LEFT_MAX_DEG,
+                    PetalGestureResolver.UP_LEFT_MAX_DEG,
+                    PetalGestureResolver.UP_MAX_DEG,
+                    PetalGestureResolver.UP_RIGHT_MAX_DEG
+                )
                 boundaries.forEach { deg ->
                     val rad = deg * PI / 180.0
                     val end = Offset(
@@ -3237,12 +3314,12 @@ private fun PetalRadialOverlay(
                     modifier = Modifier
                         .align(Alignment.Center)
                         .offset { IntOffset(dx, dy) }
-                        .size(if (selected) 44.dp else 38.dp)
+                        .size(if (selected) 40.dp else 36.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(
                             text = ch,
-                            fontSize = if (selected) 20.sp else 16.sp,
+                            fontSize = if (selected) 18.sp else 15.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             color = if (selected) palette.accentText else palette.keyText
                         )
@@ -3250,7 +3327,7 @@ private fun PetalRadialOverlay(
                 }
             }
 
-            // Center circle (base center on stage 0; next-stage char for active vowel on modifier stages, e.g. ぱ / ぷ / っ)
+            // Center circle (base center on stage 0; next-stage char for active vowel on modifier stages, e.g. ぱ / ぷ / っ / ゔ)
             val centerSelected = gestureState.activeZone == PetalZone.CENTER
             val centerLabel = spec.centerCharFor(gestureState.stageIndex, gestureState.selectedVowelIndex)
             Surface(
@@ -3263,12 +3340,12 @@ private fun PetalRadialOverlay(
                 ),
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .size(46.dp)
+                    .size(42.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Text(
                         text = centerLabel,
-                        fontSize = 20.sp,
+                        fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                         color = if (centerSelected) palette.accentText else palette.keyText
                     )
@@ -3278,10 +3355,10 @@ private fun PetalRadialOverlay(
             // Bottom wide modifier sector pill (゛゜小)
             val modSelected = gestureState.activeZone == PetalZone.MODIFIER_SECTOR
             val modPreview = spec.modifierPreviewChar(gestureState.stageIndex, gestureState.selectedVowelIndex)
-            val modOffsetY = with(density) { 54.dp.roundToPx() }
+            val modOffsetY = with(density) { 47.dp.roundToPx() }
             Surface(
                 color = if (modSelected) palette.accentBg else palette.specialKeyBg,
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(15.dp),
                 shadowElevation = if (modSelected) 6.dp else 2.dp,
                 border = androidx.compose.foundation.BorderStroke(
                     width = if (modSelected) 1.5.dp else 0.8.dp,
@@ -3290,17 +3367,17 @@ private fun PetalRadialOverlay(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .offset { IntOffset(0, modOffsetY) }
-                    .widthIn(min = 84.dp)
-                    .height(32.dp)
+                    .widthIn(min = 76.dp)
+                    .height(30.dp)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp),
+                    modifier = Modifier.padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
                         text = if (spec.supportsModifierCycle && modPreview != null) "$modPreview ゛゜小" else "取消",
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = when {
                             modSelected -> palette.accentText
@@ -3313,7 +3390,7 @@ private fun PetalRadialOverlay(
                             for (i in 0 until spec.stageCount) {
                                 Box(
                                     modifier = Modifier
-                                        .size(6.dp)
+                                        .size(5.dp)
                                         .clip(CircleShape)
                                         .background(
                                             if (i == gestureState.stageIndex) {
@@ -3371,6 +3448,7 @@ private fun FlickKeyButton(
                 .registerSurfaceKey(
                     registry = registry,
                     keyId = keyId,
+                    isCharacterKey = true,
                     onDown = {
                         activeDir = resolver.onDown()
                         onActiveChanged(true)
@@ -4179,6 +4257,7 @@ private fun QwertyCharKey(
                 .registerSurfaceKey(
                     registry = registry,
                     keyId = keyId,
+                    isCharacterKey = true,
                     onDown = {
                         pressCount++
                         upFlickResolver.onDown()

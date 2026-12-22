@@ -60,9 +60,9 @@ class PetalGestureResolverTest {
         }
 
         // Exact boundary angles inside each petal sector
-        assertEquals(PetalZone.MODIFIER_SECTOR, PetalGestureResolver.classifyAngleDeg(20f))
-        assertEquals(PetalZone.MODIFIER_SECTOR, PetalGestureResolver.classifyAngleDeg(160f))
-        assertEquals(PetalZone.PETAL_LEFT, PetalGestureResolver.classifyAngleDeg(161f))
+        assertEquals(PetalZone.MODIFIER_SECTOR, PetalGestureResolver.classifyAngleDeg(40f))
+        assertEquals(PetalZone.MODIFIER_SECTOR, PetalGestureResolver.classifyAngleDeg(140f))
+        assertEquals(PetalZone.PETAL_LEFT, PetalGestureResolver.classifyAngleDeg(141f))
         assertEquals(PetalZone.PETAL_LEFT, PetalGestureResolver.classifyAngleDeg(204f))
         assertEquals(PetalZone.PETAL_UP_LEFT, PetalGestureResolver.classifyAngleDeg(205f))
         assertEquals(PetalZone.PETAL_UP_LEFT, PetalGestureResolver.classifyAngleDeg(248f))
@@ -71,7 +71,7 @@ class PetalGestureResolverTest {
         assertEquals(PetalZone.PETAL_UP_RIGHT, PetalGestureResolver.classifyAngleDeg(293f))
         assertEquals(PetalZone.PETAL_UP_RIGHT, PetalGestureResolver.classifyAngleDeg(336f))
         assertEquals(PetalZone.PETAL_RIGHT, PetalGestureResolver.classifyAngleDeg(337f))
-        assertEquals(PetalZone.PETAL_RIGHT, PetalGestureResolver.classifyAngleDeg(19f))
+        assertEquals(PetalZone.PETAL_RIGHT, PetalGestureResolver.classifyAngleDeg(39f))
     }
 
     @Test
@@ -199,26 +199,29 @@ class PetalGestureResolverTest {
     fun smallKanaAndUnmodifiedRowsBehavePerSpecification() {
         val resolver = PetalGestureResolver(centerRadiusPx = 24f)
 
-        // あ row: Down -> "ぁ", Down -> Center -> "ヴ", Up -> Down -> Center -> "ヴ", Down -> Up -> Down -> "ヴ"
+        // あ row: Down -> "ぁ", Down -> Center -> "ゔ"(U+3094), Up -> Down -> Center -> "ゔ", Down -> Up -> Down -> "ゔ"
         val aKey = PetalKeyMaps.findById("a")!!
         resolver.onDown()
         val aDown = resolver.onMove(0f, 36f, aKey)
-        assertEquals("ヴ", aKey.centerCharFor(aDown.state.stageIndex, aDown.state.selectedVowelIndex))
+        assertEquals("\u3094", aKey.centerCharFor(aDown.state.stageIndex, aDown.state.selectedVowelIndex))
         assertEquals("ぁ", resolver.onUp(0f, 36f, aKey))
 
         resolver.onDown()
         resolver.onMove(0f, 36f, aKey)
-        assertEquals("ヴ", resolver.onUp(0f, 0f, aKey))
+        assertEquals("\u3094", resolver.onUp(0f, 0f, aKey))
 
         resolver.onDown()
         resolver.onMove(0f, -50f, aKey)
         resolver.onMove(0f, 36f, aKey)
-        assertEquals("ヴ", resolver.onUp(0f, 0f, aKey))
+        assertEquals("\u3094", resolver.onUp(0f, 0f, aKey))
 
         resolver.onDown()
         resolver.onMove(0f, 36f, aKey)
         resolver.onMove(0f, -50f, aKey)
-        assertEquals("ヴ", resolver.onUp(0f, 36f, aKey))
+        assertEquals("\u3094", resolver.onUp(0f, 36f, aKey))
+        assertEquals('\u3094', aKey.layoutForStage(2).center[0])
+        assertEquals('\u3094', aKey.layoutForStage(2).left[0])
+        assertEquals('\u3094', aKey.layoutForStage(2).up[0])
 
         // た row: Down -> "だ", Down -> Center -> "っ"
         val taKey = PetalKeyMaps.findById("ta")!!
@@ -304,17 +307,25 @@ class PetalGestureResolverTest {
         assertFalse(jitterForward.stageChanged)
         assertEquals(1, jitterForward.state.stageIndex)
 
-        // Angular jitter from MODIFIER_SECTOR (160°) to 164° (< 6° hysteresis) -> stays in MODIFIER_SECTOR
-        val (ax1, ay1) = pointAt(40f, 164f)
+        // Angular jitter from MODIFIER_SECTOR (140°) to 144° (< 6° hysteresis) -> stays in MODIFIER_SECTOR
+        val (ax1, ay1) = pointAt(40f, 144f)
         val angleJitter = resolver.onMove(ax1, ay1, haKey)
         assertEquals(PetalZone.MODIFIER_SECTOR, angleJitter.state.activeZone)
 
-        // Angular cross to 167° (>= 6° past 160°) -> transitions to PETAL_LEFT
-        val (ax2, ay2) = pointAt(40f, 167f)
+        // Angular cross to 147° (>= 6° past 140°) -> transitions to PETAL_LEFT
+        val (ax2, ay2) = pointAt(40f, 147f)
         val angleCross = resolver.onMove(ax2, ay2, haKey)
         assertEquals(PetalZone.PETAL_LEFT, angleCross.state.activeZone)
 
-        // Angular jitter back across 160° -> e.g. 247° vs 248° boundary between UP and UP_LEFT
+        // Return to MODIFIER_SECTOR and verify right boundary (40°) hysteresis
+        val (downX, downY) = pointAt(40f, 90f)
+        assertEquals(PetalZone.MODIFIER_SECTOR, resolver.onMove(downX, downY, haKey).state.activeZone)
+        val (rx1, ry1) = pointAt(40f, 36f) // 4° past 40° (< 6°) -> stays in MODIFIER_SECTOR
+        assertEquals(PetalZone.MODIFIER_SECTOR, resolver.onMove(rx1, ry1, haKey).state.activeZone)
+        val (rx2, ry2) = pointAt(40f, 33f) // 7° past 40° (>= 6°) -> transitions to PETAL_RIGHT
+        assertEquals(PetalZone.PETAL_RIGHT, resolver.onMove(rx2, ry2, haKey).state.activeZone)
+
+        // Angular jitter back across 248° boundary between UP and UP_LEFT
         val (upX, upY) = pointAt(40f, 270f)
         assertEquals(PetalZone.PETAL_UP, resolver.onMove(upX, upY, haKey).state.activeZone)
         val (edgeX, edgeY) = pointAt(40f, 244f) // 4° past 248° (< 6°)
@@ -364,13 +375,21 @@ class PetalGestureResolverTest {
         resolver.onMove(0f, 50f, punctKey)
         assertEquals("、", resolver.onUp(0f, 0f, punctKey))
 
-        // Bottom sector (including bottom-right 45° and bottom-left 125°) cancels
-        listOf(20f, 45f, 90f, 125f, 160f).forEach { deg ->
+        // Bottom sector [40°, 140°] cancels
+        listOf(40f, 55f, 90f, 125f, 140f).forEach { deg ->
             resolver.onDown()
             val (dx, dy) = pointAt(50f, deg)
             assertEquals(PetalZone.MODIFIER_SECTOR, resolver.onMove(dx, dy, punctKey).state.activeZone)
             assertNull("Expected cancel at $deg°", resolver.onUp(dx, dy, punctKey))
         }
+
+        // Shallow angles below horizontal now resolve to right ("・") and left ("、")
+        val (lowRX, lowRY) = pointAt(50f, 30f)
+        resolver.onDown()
+        assertEquals("・", resolver.onUp(lowRX, lowRY, punctKey))
+        val (lowLX, lowLY) = pointAt(50f, 150f)
+        resolver.onDown()
+        assertEquals("、", resolver.onUp(lowLX, lowLY, punctKey))
 
         // Upper petals remain unchanged
         val upperCases = listOf(180f to "、", 225f to "。", 270f to "？", 315f to "！", 0f to "・")
@@ -379,5 +398,96 @@ class PetalGestureResolverTest {
             val (dx, dy) = pointAt(50f, deg)
             assertEquals("Unexpected char at $deg°", expected, resolver.onUp(dx, dy, punctKey))
         }
+    }
+
+    @Test
+    fun downToRightAndLeftEasilyProduceYoZoBoAndWa() {
+        val resolver = PetalGestureResolver(centerRadiusPx = 24f, radialHysteresisPx = 4f, angleHysteresisDeg = 6f)
+        val (downX, downY) = pointAt(45f, 90f)
+        val (lowerRightX, lowerRightY) = pointAt(50f, 25f) // below horizontal, past 40° - 6° = 34°
+        val (lowerRightEdgeX, lowerRightEdgeY) = pointAt(50f, 30f)
+        val (lowerLeftX, lowerLeftY) = pointAt(50f, 155f) // below horizontal, past 140° + 6° = 146°
+
+        // や: 下→右(25°, 30°) = ょ
+        val yaKey = PetalKeyMaps.findById("ya")!!
+        resolver.onDown()
+        resolver.onMove(downX, downY, yaKey)
+        assertEquals("ょ", resolver.onUp(lowerRightX, lowerRightY, yaKey))
+
+        resolver.onDown()
+        resolver.onMove(downX, downY, yaKey)
+        assertEquals("ょ", resolver.onUp(lowerRightEdgeX, lowerRightEdgeY, yaKey))
+
+        // さ: 下→右(25°) = ぞ
+        val saKey = PetalKeyMaps.findById("sa")!!
+        resolver.onDown()
+        resolver.onMove(downX, downY, saKey)
+        assertEquals("ぞ", resolver.onUp(lowerRightX, lowerRightY, saKey))
+
+        // は: 下→右(25°) = ぼ
+        val haKey = PetalKeyMaps.findById("ha")!!
+        resolver.onDown()
+        resolver.onMove(downX, downY, haKey)
+        assertEquals("ぼ", resolver.onUp(lowerRightX, lowerRightY, haKey))
+
+        // わ: 下→左(155°) = ゎ
+        val waKey = PetalKeyMaps.findById("wa")!!
+        resolver.onDown()
+        resolver.onMove(downX, downY, waKey)
+        assertEquals("ゎ", resolver.onUp(lowerLeftX, lowerLeftY, waKey))
+    }
+
+    @Test
+    fun overlayVisibilityWaitsFor120msOrCenterExitAndStaysVisibleUntilRelease() {
+        assertEquals(120L, PetalOverlayVisibilityController.SHOW_DELAY_MS)
+        val controller = PetalOverlayVisibilityController()
+
+        // Quick tap: pressed immediately, overlay stays hidden until release
+        val tapToken = controller.onDown()
+        assertTrue(controller.isPressed)
+        assertFalse(controller.isOverlayVisible)
+        assertFalse(controller.onMove(PetalZone.CENTER))
+        controller.onReleaseOrCancel()
+        assertFalse(controller.isPressed)
+        assertFalse(controller.isOverlayVisible)
+        // Stale timer firing after release must not reveal overlay
+        assertFalse(controller.onDelayElapsed(tapToken))
+        assertFalse(controller.isOverlayVisible)
+
+        // Hold >= 120ms: overlay shows on timer and remains visible even on center
+        val holdToken = controller.onDown()
+        assertFalse(controller.onDelayElapsed(tapToken)) // old token ignored
+        assertTrue(controller.onDelayElapsed(holdToken))
+        assertTrue(controller.isOverlayVisible)
+        assertTrue(controller.onMove(PetalZone.CENTER))
+        controller.onReleaseOrCancel()
+        assertFalse(controller.isOverlayVisible)
+
+        // Immediate slide out of center before 120ms: overlay shows immediately and stays visible on return
+        controller.onDown()
+        assertFalse(controller.isOverlayVisible)
+        assertTrue(controller.onMove(PetalZone.PETAL_RIGHT))
+        assertTrue(controller.isOverlayVisible)
+        assertTrue(controller.onMove(PetalZone.CENTER))
+        assertTrue(controller.isOverlayVisible)
+        controller.onReleaseOrCancel()
+        assertFalse(controller.isOverlayVisible)
+    }
+
+    @Test
+    fun overlayTopClampPreventsClippingAtKeyboardTopEdge() {
+        val radiusDp = PetalOverlayLayoutSpec.outerRadiusDp
+        assertEquals(168f * 0.46f, radiusDp, 0.001f)
+
+        // Single-row candidate bar (48dp) + 4dp spacer + half of 52dp key (26dp) = 78dp > 77.28dp -> no shift needed
+        assertEquals(0f, PetalOverlayLayoutSpec.computeTopClampShiftDp(centerFromKeyboardTopDp = 78f), 0.001f)
+
+        // Two-row candidate bar (86dp) + 4dp + 26dp = 116dp -> no shift needed
+        assertEquals(0f, PetalOverlayLayoutSpec.computeTopClampShiftDp(centerFromKeyboardTopDp = 116f), 0.001f)
+
+        // Minimum key height (40dp): 48 + 4 + 20 = 72dp < 77.28dp -> shifts down by exact deficit (5.28dp)
+        val shiftMin = PetalOverlayLayoutSpec.computeTopClampShiftDp(centerFromKeyboardTopDp = 72f)
+        assertEquals(radiusDp - 72f, shiftMin, 0.001f)
+        assertTrue(72f + shiftMin - radiusDp >= 0f)
     }
 }

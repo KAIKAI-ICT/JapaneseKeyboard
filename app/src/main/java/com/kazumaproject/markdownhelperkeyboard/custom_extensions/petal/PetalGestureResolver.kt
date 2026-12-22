@@ -99,7 +99,7 @@ object PetalKeyMaps {
                 stages = listOf(
                     PetalStageLayout("あ", "あ", "い", "う", "え", "お"),
                     PetalStageLayout("ぁ", "ぁ", "ぃ", "ぅ", "ぇ", "ぉ"),
-                    PetalStageLayout("ヴ", "ヴ", "ぃ", "ヴ", "ぇ", "ぉ")
+                    PetalStageLayout("ゔ", "ゔ", "ぃ", "ゔ", "ぇ", "ぉ")
                 )
             ),
             PetalKeySpec(
@@ -230,12 +230,12 @@ data class PetalMoveResult(
  * Pure Kotlin state machine for radial single-stroke petal input.
  *
  * Angle convention (screen coordinates: +x right, +y down, normalized to [0, 360)):
- * - MODIFIER_SECTOR: [20°, 160°] (wide bottom fan centered at 90°)
- * - PETAL_LEFT:      (160°, 204°]
- * - PETAL_UP_LEFT:   (204°, 248°]
- * - PETAL_UP:        (248°, 292°] (centered at 270°)
- * - PETAL_UP_RIGHT:  (292°, 336°]
- * - PETAL_RIGHT:     (336°, 360°) U [0°, 20°)
+ * - MODIFIER_SECTOR: [40°, 140°] (100° bottom fan centered at 90°)
+ * - PETAL_LEFT:      (140°, 204°] (64°)
+ * - PETAL_UP_LEFT:   (204°, 248°] (44°)
+ * - PETAL_UP:        (248°, 292°] (44°, centered at 270°)
+ * - PETAL_UP_RIGHT:  (292°, 336°] (44°)
+ * - PETAL_RIGHT:     (336°, 360°) U [0°, 40°) (64°)
  */
 class PetalGestureResolver(
     private val centerRadiusPx: Float,
@@ -358,8 +358,8 @@ class PetalGestureResolver(
 
     companion object {
         const val RIGHT_VOWEL_INDEX = 4
-        const val MODIFIER_MIN_DEG = 20f
-        const val MODIFIER_MAX_DEG = 160f
+        const val MODIFIER_MIN_DEG = 40f
+        const val MODIFIER_MAX_DEG = 140f
         const val LEFT_MAX_DEG = 204f
         const val UP_LEFT_MAX_DEG = 248f
         const val UP_MAX_DEG = 292f
@@ -414,5 +414,73 @@ class PetalGestureResolver(
             val diff = abs(a - b) % 360f
             return if (diff > 180f) 360f - diff else diff
         }
+    }
+}
+
+/**
+ * Pure Kotlin state tracker for delaying the radial flower overlay until
+ * either [SHOW_DELAY_MS] elapses while held or the finger leaves [PetalZone.CENTER].
+ * Once shown for a press, it remains visible until release or cancel.
+ */
+class PetalOverlayVisibilityController {
+    var isPressed: Boolean = false
+        private set
+    var isOverlayVisible: Boolean = false
+        private set
+    var pressToken: Int = 0
+        private set
+
+    fun onDown(): Int {
+        isPressed = true
+        isOverlayVisible = false
+        pressToken += 1
+        return pressToken
+    }
+
+    fun onDelayElapsed(token: Int): Boolean {
+        if (!isPressed || token != pressToken) return false
+        isOverlayVisible = true
+        return true
+    }
+
+    fun onMove(activeZone: PetalZone): Boolean {
+        if (!isPressed) return false
+        if (activeZone != PetalZone.CENTER) {
+            isOverlayVisible = true
+        }
+        return isOverlayVisible
+    }
+
+    fun onReleaseOrCancel() {
+        isPressed = false
+        isOverlayVisible = false
+    }
+
+    companion object {
+        const val SHOW_DELAY_MS = 120L
+    }
+}
+
+/**
+ * Shared dimensions and vertical top-edge clamping for the radial petal overlay.
+ */
+object PetalOverlayLayoutSpec {
+    const val OVERLAY_SIZE_DP = 168f
+    const val OUTER_RADIUS_RATIO = 0.46f
+    const val PETAL_RADIUS_DP = 54f
+
+    val outerRadiusDp: Float
+        get() = OVERLAY_SIZE_DP * OUTER_RADIUS_RATIO
+
+    /**
+     * Returns the downward vertical shift (in dp) required so the top of the radial
+     * overlay circle stays at or below y = 0 (the top edge of the keyboard window).
+     */
+    fun computeTopClampShiftDp(
+        centerFromKeyboardTopDp: Float,
+        overlaySizeDp: Float = OVERLAY_SIZE_DP
+    ): Float {
+        val radiusDp = overlaySizeDp * OUTER_RADIUS_RATIO
+        return (radiusDp - centerFromKeyboardTopDp).coerceAtLeast(0f)
     }
 }
