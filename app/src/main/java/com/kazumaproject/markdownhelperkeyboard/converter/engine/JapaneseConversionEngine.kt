@@ -32,7 +32,7 @@ import com.kazumaproject.markdownhelperkeyboard.custom_extensions.conversion.Liv
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.conversion.NextWordPredictor
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.conversion.ViterbiLatticeConverter
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.conversion.ZeroQueryDictionary
-import com.kazumaproject.markdownhelperkeyboard.data.SumireRepository
+import com.kazumaproject.markdownhelperkeyboard.data.ConversionRepositorySource
 import com.kazumaproject.markdownhelperkeyboard.data.db.LearnedWordEntity
 import com.kazumaproject.markdownhelperkeyboard.data.db.UserDictionaryEntity
 import com.kazumaproject.markdownhelperkeyboard.data.prefs.SumireSettings
@@ -49,8 +49,8 @@ import kotlinx.coroutines.withContext
  * Calculator, Emoji/Emoticon/Symbol/Kotowaza, and Candidate Order Overrides.
  */
 class JapaneseConversionEngine(
-    private val dictStore: SumireDictionaryStore,
-    private val repository: SumireRepository
+    private val dictStore: ConversionDictionarySource,
+    private val repository: ConversionRepositorySource
 ) {
     suspend fun convert(
         input: String,
@@ -367,11 +367,12 @@ class JapaneseConversionEngine(
             }
 
             // 9. Literal Hiragana, Katakana, Half-width Katakana, Full-width
+            val literalFloor = computeLiteralScoreFloor(candidates, len)
             candidates += Candidate(
                 string = input,
                 type = CANDIDATE_TYPE_KANA_LITERAL,
                 length = len.toUByte(),
-                score = 24000,
+                score = maxOf(LITERAL_HIRAGANA_BASE_SCORE, literalFloor),
                 yomi = input,
                 fullLength = len
             )
@@ -381,7 +382,7 @@ class JapaneseConversionEngine(
                     string = kata,
                     type = CANDIDATE_TYPE_KATAKANA,
                     length = len.toUByte(),
-                    score = 24500,
+                    score = maxOf(LITERAL_KATAKANA_BASE_SCORE, literalFloor),
                     yomi = input,
                     fullLength = len
                 )
@@ -390,7 +391,7 @@ class JapaneseConversionEngine(
                     string = halfKata,
                     type = CANDIDATE_TYPE_HALF_WIDTH_KATAKANA,
                     length = len.toUByte(),
-                    score = 28000,
+                    score = maxOf(LITERAL_HALF_WIDTH_KATAKANA_BASE_SCORE, literalFloor),
                     yomi = input,
                     fullLength = len
                 )
@@ -807,6 +808,31 @@ class JapaneseConversionEngine(
     }
 
     companion object {
+        internal const val LITERAL_HIRAGANA_BASE_SCORE = 24000
+        internal const val LITERAL_KATAKANA_BASE_SCORE = 24500
+        internal const val LITERAL_HALF_WIDTH_KATAKANA_BASE_SCORE = 28000
+
+        internal fun computeLiteralScoreFloor(
+            candidates: List<Candidate>,
+            inputLength: Int
+        ): Int {
+            val maxTopScore = candidates
+                .asSequence()
+                .filter {
+                    it.type != CANDIDATE_TYPE_PARTIAL &&
+                        it.type != CANDIDATE_TYPE_PREDICTION &&
+                        (it.type == CANDIDATE_TYPE_CONVERSION || it.type == CANDIDATE_TYPE_EXACT_DICTIONARY) &&
+                        it.effectiveLength == inputLength
+                }
+                .sortedBy { it.score }
+                .distinctBy { it.string }
+                .take(3)
+                .map { it.score }
+                .lastOrNull()
+                ?: return Int.MIN_VALUE
+            return maxTopScore + 1
+        }
+
         private val FAST_FALLBACK_LEXICON: Map<String, List<String>> = mapOf(
             "あ" to listOf("亜", "あ", "ア"),
             "あい" to listOf("愛", "相", "合い", "会い"),

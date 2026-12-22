@@ -66,12 +66,22 @@ data class ExportWithExclusionReport(
     val excludedSensitiveCount: Int
 )
 
+interface ConversionRepositorySource {
+    suspend fun findUserWordsByPrefix(prefix: String): List<UserDictionaryEntity> = emptyList()
+    suspend fun findUserWordsContainedIn(input: String): List<UserDictionaryEntity> = emptyList()
+    suspend fun findTemplatesExact(reading: String): List<UserTemplateEntity> = emptyList()
+    suspend fun findLearnedWords(reading: String): List<LearnedWordEntity> = emptyList()
+    suspend fun findLearnedWordsContainedIn(input: String): List<LearnedWordEntity> = emptyList()
+    suspend fun findLearnedBigramNextWords(previousWord: String): List<String> = emptyList()
+    suspend fun findCandidateOrderOverrides(input: String): Map<String, Int> = emptyMap()
+}
+
 class SumireRepository(
     context: Context,
     private val db: SumireDatabase = SumireDatabase.getInstance(context),
     val fileStore: ClipboardFileStore = ClipboardFileStore(context),
     private val templateCipher: TemplateContentCipher = AndroidKeystoreTemplateCipher()
-) {
+) : ConversionRepositorySource {
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
 
     // Bounded in-memory caches for conversion hot-path lookups; cleared on any write to each table.
@@ -149,7 +159,7 @@ class SumireRepository(
         invalidateUserDictionaryCaches()
     }
 
-    suspend fun findUserWordsByPrefix(prefix: String): List<UserDictionaryEntity> {
+    override suspend fun findUserWordsByPrefix(prefix: String): List<UserDictionaryEntity> {
         if (prefix.isBlank()) return emptyList()
         userWordsPrefixCache[prefix]?.let { return it }
         return db.userDictionaryDao().findByPrefix(prefix).also {
@@ -157,7 +167,7 @@ class SumireRepository(
         }
     }
 
-    suspend fun findUserWordsContainedIn(input: String): List<UserDictionaryEntity> {
+    override suspend fun findUserWordsContainedIn(input: String): List<UserDictionaryEntity> {
         if (input.isBlank()) return emptyList()
         userWordsContainedCache[input]?.let { return it }
         return db.userDictionaryDao().findContainedIn(input).also {
@@ -286,7 +296,7 @@ class SumireRepository(
         invalidateTemplateCaches()
     }
 
-    suspend fun findTemplatesExact(reading: String): List<UserTemplateEntity> {
+    override suspend fun findTemplatesExact(reading: String): List<UserTemplateEntity> {
         if (reading.isBlank()) return emptyList()
         templatesExactCache[reading]?.let { return it }
         return db.userTemplateDao().findExact(reading)
@@ -368,7 +378,7 @@ class SumireRepository(
         invalidateLearnedWordCaches()
     }
 
-    suspend fun findLearnedWords(reading: String): List<LearnedWordEntity> {
+    override suspend fun findLearnedWords(reading: String): List<LearnedWordEntity> {
         if (reading.isBlank()) return emptyList()
         learnedPrefixCache[reading]?.let { return it }
         return db.learnedWordDao().findByPrefix(reading).also {
@@ -376,7 +386,7 @@ class SumireRepository(
         }
     }
 
-    suspend fun findLearnedWordsContainedIn(input: String): List<LearnedWordEntity> {
+    override suspend fun findLearnedWordsContainedIn(input: String): List<LearnedWordEntity> {
         if (input.isBlank()) return emptyList()
         learnedContainedCache[input]?.let { return it }
         return db.learnedWordDao().findContainedIn(input).also {
@@ -423,7 +433,7 @@ class SumireRepository(
         invalidateBigramCaches()
     }
 
-    suspend fun findLearnedBigramNextWords(previousWord: String): List<String> {
+    override suspend fun findLearnedBigramNextWords(previousWord: String): List<String> {
         val prev = previousWord.trim()
         if (prev.isEmpty()) return emptyList()
         bigramNextWordsCache[prev]?.let { return it }
@@ -460,7 +470,7 @@ class SumireRepository(
         invalidateCandidateOrderCaches()
     }
 
-    suspend fun findCandidateOrderOverrides(input: String): Map<String, Int> {
+    override suspend fun findCandidateOrderOverrides(input: String): Map<String, Int> {
         candidateOrderCache[input]?.let { return it }
         val exact = db.candidateOrderOverrideDao().findByRule(input, CandidateOrderScope.EXACT_INPUT.name)
         val lexical = db.candidateOrderOverrideDao().findByRule(input, CandidateOrderScope.LEXICAL_UNIT.name)

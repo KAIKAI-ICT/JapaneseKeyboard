@@ -361,34 +361,51 @@ class LoudsTripleDictionary(
 
 private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
-class SumireDictionaryStore(private val context: Context) {
-    @Volatile var systemDict: LoudsTripleDictionary? = null
+interface ConversionDictionarySource {
+    val systemDict: LoudsTripleDictionary? get() = null
+    val posTable: PosTable? get() = null
+    val connectionMatrix: ConnectionMatrix.CostTable? get() = null
+    val englishDict: LoudsTripleDictionary? get() = null
+    val emojiDict: LoudsTripleDictionary? get() = null
+    val emoticonDict: LoudsTripleDictionary? get() = null
+    val symbolDict: LoudsTripleDictionary? get() = null
+    val kotowazaDict: LoudsTripleDictionary? get() = null
+    val singleKanjiDict: LoudsTripleDictionary? get() = null
+    val readingCorrectionDict: LoudsTripleDictionary? get() = null
+    val englishReadingDict: LoudsTripleDictionary? get() = null
+    val ngramScorer: NgramScorer? get() = null
+    val segmenterTable: MozcSegmenterTable? get() = null
+    val zeroQueryDict: ZeroQueryDictionary? get() = null
+}
+
+class SumireDictionaryStore(private val context: Context) : ConversionDictionarySource {
+    @Volatile override var systemDict: LoudsTripleDictionary? = null
         private set
-    @Volatile var posTable: PosTable? = null
+    @Volatile override var posTable: PosTable? = null
         private set
-    @Volatile var connectionMatrix: ConnectionMatrix.CostTable? = null
+    @Volatile override var connectionMatrix: ConnectionMatrix.CostTable? = null
         private set
-    @Volatile var englishDict: LoudsTripleDictionary? = null
+    @Volatile override var englishDict: LoudsTripleDictionary? = null
         private set
-    @Volatile var emojiDict: LoudsTripleDictionary? = null
+    @Volatile override var emojiDict: LoudsTripleDictionary? = null
         private set
-    @Volatile var emoticonDict: LoudsTripleDictionary? = null
+    @Volatile override var emoticonDict: LoudsTripleDictionary? = null
         private set
-    @Volatile var symbolDict: LoudsTripleDictionary? = null
+    @Volatile override var symbolDict: LoudsTripleDictionary? = null
         private set
-    @Volatile var kotowazaDict: LoudsTripleDictionary? = null
+    @Volatile override var kotowazaDict: LoudsTripleDictionary? = null
         private set
-    @Volatile var singleKanjiDict: LoudsTripleDictionary? = null
+    @Volatile override var singleKanjiDict: LoudsTripleDictionary? = null
         private set
-    @Volatile var readingCorrectionDict: LoudsTripleDictionary? = null
+    @Volatile override var readingCorrectionDict: LoudsTripleDictionary? = null
         private set
-    @Volatile var englishReadingDict: LoudsTripleDictionary? = null
+    @Volatile override var englishReadingDict: LoudsTripleDictionary? = null
         private set
-    @Volatile var ngramScorer: NgramScorer? = null
+    @Volatile override var ngramScorer: NgramScorer? = null
         private set
-    @Volatile var segmenterTable: MozcSegmenterTable? = null
+    @Volatile override var segmenterTable: MozcSegmenterTable? = null
         private set
-    @Volatile var zeroQueryDict: ZeroQueryDictionary? = null
+    @Volatile override var zeroQueryDict: ZeroQueryDictionary? = null
         private set
 
     @Volatile var emojiGallery: List<String> = emptyList()
