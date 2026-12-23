@@ -1,6 +1,7 @@
 package com.kazumaproject.markdownhelperkeyboard.data
 
 import com.kazumaproject.markdownhelperkeyboard.candidate_order.model.CandidateOrderScope
+import com.kazumaproject.markdownhelperkeyboard.converter.engine.CategoryDictionaryCatalog
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.mode.InputModeManager
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.position.KeyboardHorizontalAlignment
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.position.KeyboardPositionSpec
@@ -106,6 +107,7 @@ data class SumireSettingsBackupSnapshot(
     val candidateBarTwoRows: Boolean = false,
     val enableLearning: Boolean = true,
     val enableEmojiAndKaomoji: Boolean = true,
+    val enabledCategoryDictionaries: List<String> = CategoryDictionaryCatalog.DEFAULT_ENABLED_IDS.sorted(),
     val showTemplatePasswordsByDefault: Boolean = false,
     val recentSymbols: List<RecentSymbolBackupItem> = emptyList()
 )
@@ -213,6 +215,9 @@ object SumireFullBackupCodec {
             candidateBarTwoRows = settings.candidateBarTwoRows,
             enableLearning = settings.enableLearning,
             enableEmojiAndKaomoji = settings.enableEmojiAndKaomoji,
+            enabledCategoryDictionaries = CategoryDictionaryCatalog
+                .normalizeIds(settings.enabledCategoryDictionaries)
+                .sorted(),
             showTemplatePasswordsByDefault = settings.showTemplatePasswordsByDefault,
             recentSymbols = settings.recentSymbols.map {
                 RecentSymbolBackupItem(
@@ -298,6 +303,9 @@ object SumireFullBackupCodec {
             candidateBarTwoRows = snapshot.candidateBarTwoRows,
             enableLearning = snapshot.enableLearning,
             enableEmojiAndKaomoji = snapshot.enableEmojiAndKaomoji,
+            enabledCategoryDictionaries = CategoryDictionaryCatalog.normalizeIds(
+                snapshot.enabledCategoryDictionaries.toSet()
+            ),
             showTemplatePasswordsByDefault = snapshot.showTemplatePasswordsByDefault,
             recentSymbols = snapshot.recentSymbols
                 .filter { it.text.isNotEmpty() }

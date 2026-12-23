@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.kazumaproject.markdownhelperkeyboard.converter.engine.CategoryDictionaryCatalog
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.mode.InputModeManager
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.position.KeyboardHorizontalAlignment
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.position.KeyboardPositionSpec
@@ -116,6 +117,7 @@ data class SumireSettings(
     val candidateBarTwoRows: Boolean = false,
     val enableLearning: Boolean = true,
     val enableEmojiAndKaomoji: Boolean = true,
+    val enabledCategoryDictionaries: Set<String> = CategoryDictionaryCatalog.DEFAULT_ENABLED_IDS,
     val showTemplatePasswordsByDefault: Boolean = false,
     val recentSymbols: List<RecentSymbolEntry> = emptyList()
 )
@@ -173,6 +175,7 @@ class SumirePreferences(private val context: Context) {
         val CANDIDATE_BAR_TWO_ROWS = booleanPreferencesKey("candidate_bar_two_rows_preference")
         val ENABLE_LEARNING = booleanPreferencesKey("enable_learning")
         val ENABLE_EMOJI_KAOMOJI = booleanPreferencesKey("enable_emoji_kaomoji")
+        val ENABLED_CATEGORY_DICTIONARIES = stringSetPreferencesKey("enabled_category_dictionaries_preference")
         val SHOW_TEMPLATE_PASSWORDS_BY_DEFAULT = booleanPreferencesKey("show_template_passwords_by_default_preference")
         val RECENT_SYMBOLS_JSON = stringPreferencesKey("recent_symbols_json_preference")
     }
@@ -258,6 +261,9 @@ class SumirePreferences(private val context: Context) {
             candidateBarTwoRows = prefs[Keys.CANDIDATE_BAR_TWO_ROWS] ?: false,
             enableLearning = prefs[Keys.ENABLE_LEARNING] ?: true,
             enableEmojiAndKaomoji = prefs[Keys.ENABLE_EMOJI_KAOMOJI] ?: true,
+            enabledCategoryDictionaries = CategoryDictionaryCatalog.decodeEnabledIds(
+                prefs[Keys.ENABLED_CATEGORY_DICTIONARIES]
+            ),
             showTemplatePasswordsByDefault = prefs[Keys.SHOW_TEMPLATE_PASSWORDS_BY_DEFAULT] ?: false,
             recentSymbols = RecentSymbolHistoryManager.decodeJson(prefs[Keys.RECENT_SYMBOLS_JSON]),
         )
@@ -515,6 +521,8 @@ class SumirePreferences(private val context: Context) {
             prefs[Keys.CANDIDATE_BAR_TWO_ROWS] = settings.candidateBarTwoRows
             prefs[Keys.ENABLE_LEARNING] = settings.enableLearning
             prefs[Keys.ENABLE_EMOJI_KAOMOJI] = settings.enableEmojiAndKaomoji
+            prefs[Keys.ENABLED_CATEGORY_DICTIONARIES] =
+                CategoryDictionaryCatalog.normalizeIds(settings.enabledCategoryDictionaries)
             prefs[Keys.SHOW_TEMPLATE_PASSWORDS_BY_DEFAULT] = settings.showTemplatePasswordsByDefault
             if (encodedSymbols != null) {
                 prefs[Keys.RECENT_SYMBOLS_JSON] = encodedSymbols

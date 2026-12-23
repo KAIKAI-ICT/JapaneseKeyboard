@@ -13,6 +13,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -76,6 +77,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kazumaproject.markdownhelperkeyboard.BuildConfig
+import com.kazumaproject.markdownhelperkeyboard.converter.engine.CategoryDictionaryCatalog
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.mode.InputModeManager
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.position.KeyboardHorizontalAlignment
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.position.KeyboardPositionSpec
@@ -176,6 +178,8 @@ fun SettingsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val persistedSettings by viewModel.settings.collectAsStateWithLifecycle()
+    val loadingCategoryIds by viewModel.dictionaryStore.loadingCategoryIds.collectAsStateWithLifecycle()
+    val loadedCategoryIds by viewModel.dictionaryStore.loadedCategoryIds.collectAsStateWithLifecycle()
     var settings by remember { mutableStateOf(persistedSettings) }
     var hasUnsavedChanges by remember { mutableStateOf(false) }
     var showUnsavedDialog by remember { mutableStateOf(false) }
@@ -243,6 +247,7 @@ fun SettingsScreen(
     var selectedCategory by remember { mutableStateOf(SettingsCategory.ALL) }
     var searchQuery by remember { mutableStateOf("") }
     var advancedModeExpanded by remember { mutableStateOf(false) }
+    var categoryDictExpanded by remember { mutableStateOf(false) }
 
     val normalizedQuery = searchQuery.trim().lowercase(Locale.ROOT)
     val isSearching = normalizedQuery.isNotEmpty()
@@ -753,6 +758,21 @@ fun SettingsScreen(
     ).filter { matchesItem(it.categories, it.title, it.subtitle, it.keywords) }
     val showConversionCard = showCandidateRowInConversion || conversionEngineItems.isNotEmpty()
 
+    val matchingCategoryGroups = CategoryDictionaryCatalog.ALL_GROUPS.filter { group ->
+        matchesItem(
+            categories = conversionCats,
+            title = group.title,
+            subtitle = group.description,
+            keywords = "分類辞書 辞書 固有名詞 ${group.id} ${group.title} ${group.description}"
+        )
+    }
+    val showCategoryDictCard = matchingCategoryGroups.isNotEmpty() || matchesItem(
+        categories = conversionCats,
+        title = "分類辞書",
+        subtitle = "住所・地名・駅名・人名・施設・専門用語などの同梱辞書",
+        keywords = "分類辞書 住所 地名 駅 人名 施設 組織 路線 製品 医療 専門用語 作品 キャラクター"
+    )
+
     // --- 7. Privacy & Sensitive Data Controls matching ---
     val privacyItems = listOf(
         SwitchItemSpec(
@@ -794,7 +814,7 @@ fun SettingsScreen(
 
     val anyVisible = showThemeCard || showDisplayFeedbackCard || showModeCard ||
         showSizePositionCard || showGestureEnglishCard || showConversionCard ||
-        showPrivacyCard || showBackupCard || showAppInfoCard
+        showCategoryDictCard || showPrivacyCard || showBackupCard || showAppInfoCard
 
     Column(modifier = modifier.fillMaxSize()) {
         // Sticky header: title, search input, category filter chips
@@ -1546,6 +1566,142 @@ fun SettingsScreen(
                                     updateDraft { applyBooleanSettingToDraft(it, item.prefKey, checked) }
                                 }
                             )
+                        }
+                    }
+                }
+            }
+
+            // 6.5 Bundled Category Dictionaries
+            if (showCategoryDictCard) {
+                val enabledCategoryIds = settings.enabledCategoryDictionaries
+                val enabledCount = enabledCategoryIds.size
+                val totalGroups = CategoryDictionaryCatalog.ALL_GROUPS.size
+                val enabledLeaves = CategoryDictionaryCatalog.totalLeafCount(enabledCategoryIds)
+                val enabledSizeText = String.format(
+                    Locale.JAPAN,
+                    "%.1f",
+                    CategoryDictionaryCatalog.totalSizeMb(enabledCategoryIds)
+                )
+                val totalLeaves = CategoryDictionaryCatalog.totalLeafCount(CategoryDictionaryCatalog.ALL_IDS)
+                val isExpanded = isSearching ||
+                    selectedCategory == SettingsCategory.CONVERSION ||
+                    categoryDictExpanded
+                SettingSectionCard(
+                    icon = Icons.Default.Tune,
+                    title = "分類辞書（同梱）",
+                    subtitle = "$enabledCount / $totalGroups 有効（${enabledLeaves}/${totalLeaves}辞書・約${enabledSizeText}MB）"
+                ) {
+                    Text(
+                        text = "必要な分類だけをバックグラウンドで読み込みます。OFF にした分類はメモリから解放され、通常変換より少し控えめな順位で候補に表示されます。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (loadingCategoryIds.isNotEmpty()) {
+                        Text(
+                            text = "読み込み中: ${loadingCategoryIds.size}分類…",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag("category_dict_loading_label")
+                        )
+                    } else if (loadedCategoryIds.isNotEmpty()) {
+                        Text(
+                            text = "メモリ読込済: ${loadedCategoryIds.size}分類",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                updateDraft {
+                                    it.copy(enabledCategoryDictionaries = CategoryDictionaryCatalog.DEFAULT_ENABLED_IDS)
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("category_dict_preset_basic")
+                        ) {
+                            Text("基本のみ", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                updateDraft {
+                                    it.copy(enabledCategoryDictionaries = CategoryDictionaryCatalog.ALL_IDS)
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("category_dict_preset_all_on")
+                        ) {
+                            Text("すべてON", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                updateDraft {
+                                    it.copy(enabledCategoryDictionaries = emptySet())
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("category_dict_preset_all_off")
+                        ) {
+                            Text("すべてOFF", maxLines = 1)
+                        }
+                    }
+                    if (!isSearching && selectedCategory != SettingsCategory.CONVERSION) {
+                        TextButton(
+                            onClick = { categoryDictExpanded = !categoryDictExpanded },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("category_dict_expand_toggle")
+                        ) {
+                            Text(if (categoryDictExpanded) "分類一覧を閉じる" else "分類一覧を表示（${totalGroups}件）")
+                            Spacer(Modifier.width(4.dp))
+                            Icon(
+                                imageVector = if (categoryDictExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                contentDescription = null
+                            )
+                        }
+                    }
+                    AnimatedVisibility(visible = isExpanded) {
+                        val groupsToShow = if (matchingCategoryGroups.isNotEmpty()) {
+                            matchingCategoryGroups
+                        } else {
+                            CategoryDictionaryCatalog.ALL_GROUPS
+                        }
+                        Column {
+                            groupsToShow.forEachIndexed { index, group ->
+                                if (index > 0) HorizontalDivider()
+                                val sizeText = String.format(Locale.JAPAN, "%.1f", group.approxSizeMb)
+                                val statusSuffix = when {
+                                    group.id in loadingCategoryIds -> "・読込中…"
+                                    group.id in loadedCategoryIds -> "・読込済"
+                                    else -> ""
+                                }
+                                SettingSwitchRow(
+                                    title = group.title,
+                                    subtitle = "${group.description}（${group.assetDirs.size}辞書・約${sizeText}MB$statusSuffix）",
+                                    checked = group.id in enabledCategoryIds,
+                                    testTag = "category_dict_switch_${group.id}",
+                                    onCheckedChange = { checked ->
+                                        updateDraft { current ->
+                                            val next = if (checked) {
+                                                current.enabledCategoryDictionaries + group.id
+                                            } else {
+                                                current.enabledCategoryDictionaries - group.id
+                                            }
+                                            current.copy(enabledCategoryDictionaries = next)
+                                        }
+                                    }
+                                )
+                            }
                         }
                     }
                 }

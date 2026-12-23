@@ -233,6 +233,43 @@ class JapaneseConversionEngine(
                 }
             }
 
+            // 6.5 Bundled Category Dictionaries (lazy-loaded per user toggle, modest +4600 priority)
+            if (settings.enabledCategoryDictionaries.isNotEmpty()) {
+                val categoryHits = dictStore.searchCategoryHits(
+                    reading = input,
+                    enabledIds = settings.enabledCategoryDictionaries
+                )
+                if (categoryHits.isNotEmpty()) {
+                    hasExactLexicalHit = true
+                    categoryHits.forEachIndexed { idx, hit ->
+                        val lid = posTable?.leftId(hit.posIndex, LatticeEdge.DEFAULT_POS_ID)
+                            ?: LatticeEdge.DEFAULT_POS_ID
+                        val rid = posTable?.rightId(hit.posIndex, LatticeEdge.DEFAULT_POS_ID)
+                            ?: LatticeEdge.DEFAULT_POS_ID
+                        val bosCost = if (conn != null && lid in 0 until conn.matrixSize) conn.cost(0, lid) else 0
+                        val eosCost = if (conn != null && rid in 0 until conn.matrixSize) conn.cost(rid, 0) else 0
+                        val segAdj = if (segmenter != null) {
+                            segmenter.boundaryCostAdjustment(0, lid) + segmenter.boundaryCostAdjustment(rid, 0)
+                        } else {
+                            0
+                        }
+                        val ngramBonus = ngramScorer?.scoreSingleSurface(hit.surface, isStandalone = true) ?: 0
+                        candidates += Candidate(
+                            string = hit.surface,
+                            type = CANDIDATE_TYPE_EXACT_DICTIONARY,
+                            length = len.toUByte(),
+                            score = hit.cost + bosCost + eosCost + segAdj +
+                                CategoryDictionaryCatalog.CATEGORY_SCORE_OFFSET + ngramBonus + idx * 60,
+                            yomi = input,
+                            leftId = lid.toShort(),
+                            rightId = rid.toShort(),
+                            standaloneUnigramMatched = true,
+                            fullLength = len
+                        )
+                    }
+                }
+            }
+
             // 7. Reading Correction, Proverbs, Single Kanji
             dictStore.readingCorrectionDict?.exactSearch(input, 4)?.forEach { hit ->
                 candidates += Candidate(

@@ -10,6 +10,11 @@ import com.kazumaproject.markdownhelperkeyboard.custom_extensions.conversion.Moz
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.conversion.NgramScorer
 import com.kazumaproject.markdownhelperkeyboard.custom_extensions.conversion.ZeroQueryDictionary
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.BufferedInputStream
 import java.io.InputStream
@@ -376,6 +381,13 @@ interface ConversionDictionarySource {
     val ngramScorer: NgramScorer? get() = null
     val segmenterTable: MozcSegmenterTable? get() = null
     val zeroQueryDict: ZeroQueryDictionary? get() = null
+
+    fun searchCategoryHits(
+        reading: String,
+        enabledIds: Set<String>,
+        maxPerLeaf: Int = CategoryDictionaryCatalog.MAX_HITS_PER_LEAF,
+        maxTotal: Int = CategoryDictionaryCatalog.MAX_TOTAL_CATEGORY_HITS
+    ): List<DictHit> = emptyList()
 }
 
 class SumireDictionaryStore(private val context: Context) : ConversionDictionarySource {
@@ -417,6 +429,28 @@ class SumireDictionaryStore(private val context: Context) : ConversionDictionary
 
     @Volatile var isSystemReady: Boolean = false
         private set
+
+    private val categorySyncMutex = Mutex()
+    @Volatile private var categoryDicts: Map<String, List<LoudsTripleDictionary>> = emptyMap()
+
+    private val _loadingCategoryIds = MutableStateFlow<Set<String>>(emptySet())
+    val loadingCategoryIds: StateFlow<Set<String>> = _loadingCategoryIds.asStateFlow()
+
+    private val _loadedCategoryIds = MutableStateFlow<Set<String>>(emptySet())
+    val loadedCategoryIds: StateFlow<Set<String>> = _loadedCategoryIds.asStateFlow()
+
+    override fun searchCategoryHits(
+        reading: String,
+        enabledIds: Set<String>,
+        maxPerLeaf: Int,
+        maxTotal: Int
+    ): List<DictHit> = CategoryDictionaryCatalog.collectCategoryHits(
+        reading = reading,
+        enabledIds = enabledIds,
+        loadedByGroup = categoryDicts,
+        maxPerLeaf = maxPerLeaf,
+        maxTotal = maxTotal
+    )
 
     suspend fun loadFastDictionaries() = withContext(Dispatchers.IO) {
         if (emojiDict == null) {
@@ -549,6 +583,69 @@ class SumireDictionaryStore(private val context: Context) : ConversionDictionary
                     }
                 }
             }.onFailure { Log.w("SumireDict", "english_reading dict load failed", it) }.getOrNull()
+        }
+    }
+
+    suspend fun syncCategoryDictionaries(enabledIds: Set<String>) = withContext(Dispatchers.IO) {
+        val targetIds = CategoryDictionaryCatalog.normalizeIds(enabledIds)
+        categorySyncMutex.withLock {
+            // Release disabled category dictionaries immediately to free memory.
+            val currentMap = categoryDicts.toMutableMap()
+            var releasedAny = false
+            val iterator = currentMap.keys.iterator()
+            while (iterator.hasNext()) {
+                val id = iterator.next()
+                if (id !in targetIds) {
+                    iterator.remove()
+                    releasedAny = true
+                }
+            }
+            if (releasedAny) {
+                val snapshot = currentMap.toMap()
+                categoryDicts = snapshot
+                _loadedCategoryIds.value = snapshot.keys
+            }
+
+            val missingIds = CategoryDictionaryCatalog.ALL_GROUPS
+                .map { it.id }
+                .filter { it in targetIds && it !in currentMap }
+            if (missingIds.isEmpty()) {
+                _loadingCategoryIds.value = emptySet()
+                return@withLock
+            }
+
+            _loadingCategoryIds.value = missingIds.toSet()
+            try {
+                for (groupId in missingIds) {
+                    val group = CategoryDictionaryCatalog.groupById(groupId) ?: continue
+                    val loadedList = ArrayList<LoudsTripleDictionary>(group.assetDirs.size)
+                    for (dir in group.assetDirs) {
+                        val dict = runCatching {
+                            openZipEntry("categories/$dir/yomi.dat.zip").use { y ->
+                                openZipEntry("categories/$dir/tango.dat.zip").use { t ->
+                                    openZipEntry("categories/$dir/token.dat.zip").use { k ->
+                                        LoudsTripleDictionary.loadFromStreams(y, t, k)
+                                    }
+                                }
+                            }
+                        }.onFailure {
+                            Log.w("SumireDict", "category dict load failed: $dir", it)
+                        }.getOrNull()
+                        if (dict != null) {
+                            loadedList.add(dict)
+                        }
+                    }
+                    if (loadedList.isNotEmpty()) {
+                        currentMap[groupId] = loadedList.toList()
+                        val snapshot = currentMap.toMap()
+                        categoryDicts = snapshot
+                        _loadedCategoryIds.value = snapshot.keys
+                    }
+                    _loadingCategoryIds.value = _loadingCategoryIds.value - groupId
+                }
+            } finally {
+                _loadingCategoryIds.value = emptySet()
+            }
         }
     }
 
